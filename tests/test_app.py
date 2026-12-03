@@ -845,7 +845,7 @@ def test_single_user_mode_and_docs():
             got = c.get("/api/docs/habitos").json()
             assert got["version"] == 2 and got["body"] == {"a": 3, "ñ": "ü"}
             assert [d["key"] for d in c.get("/api/docs").json()] == ["habitos"]
-            assert c.put("/api/docs/grande", json={"version": 0, "body": {"x": "y" * 1_100_000}}).status_code == 413
+            assert c.put("/api/docs/grande", json={"version": 0, "body": {"x": "y" * 5_100_000}}).status_code == 413
     finally:
         os.environ["FINANZAS_SINGLE_USER"] = "0"
 

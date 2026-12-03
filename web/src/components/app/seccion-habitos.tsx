@@ -33,6 +33,7 @@ import type { Habito, HabitoLog, Rutina } from "@/lib/tipos";
 import { DIAS_CORTOS, fechaCorta, isoHoy, lunesDe } from "@/lib/formato";
 import { Anillo, Barra, Chip, GlassCard, IconoHabito, TituloSeccion, Vacio, useTokens } from "./ui-compartido";
 import { GraficaDiaSemana, GraficaPorHabito, GraficaSerie, OPCIONES_DIA, OPCIONES_POR_HABITO, OPCIONES_SERIE, SelectorEstilo } from "./graficos";
+import { AsesorIA } from "./asesor-ia";
 import { GRAFICAS_DEFECTO } from "@/lib/tipos";
 import { EditorHabito, EditorRutina } from "./habitos-editor";
 import { cn } from "@/lib/utils";
@@ -44,6 +45,7 @@ export function SeccionHabitos() {
   const [editorAbierto, setEditorAbierto] = useState(false);
   const [habitoEditar, setHabitoEditar] = useState<Habito | undefined>(undefined);
   const [rutinaAbierta, setRutinaAbierta] = useState(false);
+  const [dispararCoach, setDispararCoach] = useState(false);
 
   return (
     <div className="flex flex-col gap-4">
@@ -90,9 +92,13 @@ export function SeccionHabitos() {
             setEditorAbierto(true);
           }}
           onEditarRutina={() => setRutinaAbierta(true)}
+          onPedirRutinaIA={() => {
+            setDispararCoach(true);
+            setVista("historial");
+          }}
         />
       ) : (
-        <VistaHistorial />
+        <VistaHistorial dispararCoach={dispararCoach} alAnalizar={() => setDispararCoach(false)} />
       )}
 
       <EditorHabito abierto={editorAbierto} onCerrar={() => setEditorAbierto(false)} habito={habitoEditar} />
@@ -106,9 +112,11 @@ export function SeccionHabitos() {
 function VistaHoy({
   onEditar,
   onEditarRutina,
+  onPedirRutinaIA,
 }: {
   onEditar: (h: Habito) => void;
   onEditarRutina: () => void;
+  onPedirRutinaIA: () => void;
 }) {
   const t = useTokens();
   const habitos = useApp((s) => s.habitos);
@@ -214,6 +222,7 @@ function VistaHoy({
           rutina={rutina}
           rutinaHecha={rutinaHecha}
           onEditarRutina={onEditarRutina}
+          onPedirRutinaIA={onPedirRutinaIA}
         />
       ))}
 
@@ -270,6 +279,7 @@ function FilaHabito({
   rutina,
   rutinaHecha,
   onEditarRutina,
+  onPedirRutinaIA,
 }: {
   h: Habito;
   logs: HabitoLog[];
@@ -280,6 +290,7 @@ function FilaHabito({
   rutina: Rutina;
   rutinaHecha: Record<string, string[]>;
   onEditarRutina: () => void;
+  onPedirRutinaIA: () => void;
 }) {
   const alternarHabito = useApp((s) => s.alternarHabito);
   const fijarValorHabito = useApp((s) => s.fijarValorHabito);
@@ -503,7 +514,7 @@ function FilaHabito({
                   </button>
                 );
               })}
-              {/* Escalera de progresión: clic para cambiar */}
+              {/* Escalera de progresión: clic para cambiar (la IA también la controla) */}
               <div className="mt-1 flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-fina">
                 <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-[var(--f-tinta2)]">Flexiones:</span>
                 {["Rodillas", "Inclinadas", "Completas"].map((paso, i) => {
@@ -536,6 +547,14 @@ function FilaHabito({
               {rutina.nota && <p className="text-xs text-[var(--f-tinta2)]">{rutina.nota}</p>}
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <Chip onClick={onEditarRutina}>Editar rutina y horario</Chip>
+                <button
+                  type="button"
+                  onClick={onPedirRutinaIA}
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold transition-transform duration-150 hover:scale-[1.03] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--f-acento)]"
+                  style={{ background: "var(--f-fondo-embed)", color: "var(--f-acento)" }}
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden /> La IA arma tu rutina
+                </button>
               </div>
             </div>
           )}
@@ -547,7 +566,7 @@ function FilaHabito({
 
 // ── VISTA HISTORIAL ─────────────────────────────────────────────────
 
-function VistaHistorial() {
+function VistaHistorial({ dispararCoach, alAnalizar }: { dispararCoach?: boolean; alAnalizar?: () => void }) {
   const t = useTokens();
   const habitos = useApp((s) => s.habitos);
   const logs = useApp((s) => s.habitosLogs);
@@ -755,6 +774,8 @@ function VistaHistorial() {
         <p className="text-sm leading-relaxed text-[var(--f-tinta2)]">{analisis}</p>
       </GlassCard>
 
+      {/* Coach de rutina (IA con acciones de 1 toque) */}
+      <AsesorIA modo="rutina" analizarAlMontar={dispararCoach} alAnalizar={alAnalizar} />
     </div>
   );
 }

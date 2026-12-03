@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUI } from "@/store/ui";
+import { BurbujaIA } from "./burbuja-ia";
 import type { TabApp } from "@/lib/tipos";
 
 export interface Pestana {
@@ -172,6 +173,8 @@ export function Shell({
         <Plus className="h-7 w-7" strokeWidth={2.5} aria-hidden />
       </button>
 
+      {/* Burbuja del asistente IA: control total de finanzas + hábitos */}
+      <BurbujaIA />
     </div>
   );
 }

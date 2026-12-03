@@ -572,7 +572,7 @@ def update_prefs(body: PrefsIn, user: dict = Depends(current_user)):
 # ------------------------------------------------------------------ documentos (hábitos, rutina, ajustes)
 
 DOC_KEY = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
-DOC_MAX_BYTES = 1_000_000
+DOC_MAX_BYTES = 5_000_000
 
 
 class DocIn(BaseModel):

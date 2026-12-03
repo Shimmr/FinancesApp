@@ -28,6 +28,26 @@ const TIPOS: Array<{ id: TipoMovimiento; nombre: string; icono: typeof TrendingD
   { id: "transferencia", nombre: "Transfer.", icono: ArrowLeftRight },
 ];
 
+/** Lectura de la IA para la frase del usuario (cascada: reglas → IA → manual). */
+interface LecturaIA {
+  tipo: TipoMovimiento;
+  monto: number | null;
+  categoriaId?: string | null;
+  cuentaId?: string | null;
+  destinoId?: string | null;
+  descripcion?: string | null;
+}
+
+/** Lecturas de IA recordadas por frase: no repetir llamadas al retrodeletrear. */
+const cacheIA = new Map<string, LecturaIA>();
+function recordarIA(texto: string, lectura: LecturaIA) {
+  if (cacheIA.size >= 24) {
+    const primera = cacheIA.keys().next().value;
+    if (primera) cacheIA.delete(primera);
+  }
+  cacheIA.set(texto.trim().toLowerCase(), lectura);
+}
+
 export function AgregarMovimiento() {
   const esMovil = useIsMobile();
   const { sheetAbierto, cerrarSheet } = useUI();
@@ -76,7 +96,11 @@ function ContenidoForma() {
   const [otraAbierta, setOtraAbierta] = useState(false);
   const [confirmarBorrado, setConfirmarBorrado] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [iaLectura, setIaLectura] = useState<LecturaIA | null>(null);
+  const [iaCargando, setIaCargando] = useState(false);
   const inputDescRef = useRef<HTMLInputElement>(null);
+  const iaTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const iaAbort = useRef<AbortController | null>(null);
 
   // Parseo inteligente: si el monto no se tocó, se detecta en la descripción.
   const detalleDesc = useMemo(() => parsearMontoDetalle(descripcion), [descripcion]);
@@ -89,9 +113,11 @@ function ContenidoForma() {
     () => (montoManual != null && montoManual !== "" ? parsearMonto(montoManual) : null),
     [montoManual]
   );
-  const montoNum = montoManual != null ? montoManualNum ?? 0 : montoDetectado ?? 0;
+  const montoIA =
+    montoManual === null && montoDetectado == null ? (iaLectura?.monto ?? null) : null;
+  const montoNum = montoManual != null ? montoManualNum ?? 0 : montoDetectado ?? montoIA ?? 0;
   // El monto detectado en la descripción se limpia al guardar («café 12k» → «café»).
-  const montoVenidoDeDesc = montoManual === null && montoDetectado != null;
+  const montoVenidoDeDesc = montoManual === null && (montoDetectado != null || montoIA != null);
 
   // Detección de categoría: memoria → historial → palabras clave.
   // Solo sugiere; el chip activo sigue siendo la elección del usuario.
@@ -105,8 +131,14 @@ function ContenidoForma() {
     [categorias, tipo]
   );
 
-  const categoriaFinal = categoriaId ?? deteccion?.categoriaId;
-  const categoriaSugerida = deteccion?.categoriaId;
+  // Categoría por IA: solo si las reglas locales no detectaron nada.
+  const categoriaIA = useMemo(() => {
+    if (tipo === "transferencia" || categoriaId || deteccion) return undefined;
+    const id = iaLectura?.categoriaId;
+    return id && catsDelTipo.some((c) => c.id === id) ? id : undefined;
+  }, [tipo, categoriaId, deteccion, iaLectura, catsDelTipo]);
+  const categoriaFinal = categoriaId ?? deteccion?.categoriaId ?? categoriaIA;
+  const categoriaSugerida = deteccion?.categoriaId ?? categoriaIA;
   const masUsadas = useMemo(() => {
     if (tipo !== "gasto" && tipo !== "ingreso") return [];
     const frecuentes = categoriasMasUsadas(movimientos, categorias, 4, 30).filter((c) => c.tipo === tipo);
@@ -141,8 +173,57 @@ function ContenidoForma() {
     }
   }
 
+  // ── IA de parseo (cascada: reglas locales → IA → manual) ──
+  // Se llama solo cuando hace falta y con debounce; si falla, es silenciosa.
   function cambiarDescripcion(v: string) {
     setDescripcion(v);
+    setIaLectura(null);
+    if (iaTimer.current) clearTimeout(iaTimer.current);
+    iaAbort.current?.abort();
+    const texto = v.trim();
+    if (texto.length < 6) return;
+    iaTimer.current = setTimeout(() => void pedirIA(texto), 900);
+  }
+
+  async function pedirIA(texto: string) {
+    const montoLocal = parsearMontoDetalle(texto)?.monto ?? null;
+    const detLocal = detectarCategoria(texto, tipo, categorias, memoria, movimientos);
+    const hueleATransferencia = /traspas|transfer|pasar de|mover|giro|envi[ée]|mandar/i.test(texto);
+    // Con monto + categoría resueltos por reglas y sin transferencia: no gastar IA.
+    if ((montoLocal != null || montoManual !== null) && (detLocal || categoriaId) && !hueleATransferencia) {
+      return;
+    }
+    const enCache = cacheIA.get(texto.trim().toLowerCase());
+    if (enCache) {
+      setIaLectura(enCache);
+      return;
+    }
+    const ctrl = new AbortController();
+    iaAbort.current = ctrl;
+    setIaCargando(true);
+    const tiempo = setTimeout(() => ctrl.abort(), 10_000);
+    try {
+      const res = await fetch("/api/interpretar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          texto,
+          cuentas: activas.map((c) => ({ id: c.id, nombre: c.nombre })),
+          categorias: categorias.map((c) => ({ id: c.id, nombre: c.nombre, tipo: c.tipo })),
+        }),
+      });
+      const data = (await res.json()) as { ok: boolean; lectura?: LecturaIA };
+      if (data.ok && data.lectura) {
+        recordarIA(texto, data.lectura);
+        setIaLectura(data.lectura);
+      }
+    } catch {
+      /* silencioso: la cascada sigue con las reglas */
+    } finally {
+      clearTimeout(tiempo);
+      setIaCargando(false);
+    }
   }
 
   function guardar() {
@@ -159,7 +240,11 @@ function ContenidoForma() {
       return;
     }
     const descLimpia =
-      montoVenidoDeDesc ? limpiarDescripcion(descripcion.trim()) : descripcion.trim();
+      montoIA != null && iaLectura?.descripcion
+        ? iaLectura.descripcion.trim()
+        : montoVenidoDeDesc
+          ? limpiarDescripcion(descripcion.trim())
+          : descripcion.trim();
     const descFinal =
       descLimpia ||
       (categoriaFinal
@@ -294,6 +379,27 @@ function ContenidoForma() {
                 )}
               </p>
             )}
+            {montoIA != null && montoManual === null && (
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-[color:var(--f-acento)]" aria-live="polite">
+                <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                IA detectó: {fmtCOP(montoIA)}
+              </p>
+            )}
+            <SugerenciasIA
+              iaLectura={iaLectura}
+              iaCargando={iaCargando}
+              tipo={tipo}
+              cuentaId={cuentaId}
+              destinoId={destinoId}
+              cuentas={activas}
+              alAplicarTipo={(t, origen, destino) => {
+                cambiarTipo(t);
+                if (origen) setCuentaId(origen);
+                if (destino) setDestinoId(destino);
+              }}
+              alAplicarCuenta={setCuentaId}
+              alAplicarDestino={setDestinoId}
+            />
           </div>
 
           {/* Monto */}
@@ -364,7 +470,7 @@ function ContenidoForma() {
                   Otra…
                 </Chip>
               </div>
-              {!categoriaId && deteccion && (
+              {!categoriaId && (deteccion || categoriaIA) && (
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-[color:var(--f-acento)]" aria-live="polite">
                   <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden />
                   Sugerida: {catsDelTipo.find((c) => c.id === categoriaSugerida)?.nombre}
@@ -533,5 +639,89 @@ function ContenidoForma() {
           )}
         </form>
     </>
+  );
+}
+
+// Pastillas de la IA: sugerencias que se aplican con UN toque.
+// La IA nunca cambia el formulario sola: el usuario decide cuáles tomar.
+function SugerenciasIA({
+  iaLectura,
+  iaCargando,
+  tipo,
+  cuentaId,
+  destinoId,
+  cuentas,
+  alAplicarTipo,
+  alAplicarCuenta,
+  alAplicarDestino,
+}: {
+  iaLectura: LecturaIA | null;
+  iaCargando: boolean;
+  tipo: TipoMovimiento;
+  cuentaId: string;
+  destinoId: string;
+  cuentas: Cuenta[];
+  alAplicarTipo: (t: TipoMovimiento, origen?: string, destino?: string) => void;
+  alAplicarCuenta: (id: string) => void;
+  alAplicarDestino: (id: string) => void;
+}) {
+  const nombre = (id?: string | null) => cuentas.find((c) => c.id === id)?.nombre ?? "";
+
+  const pills: Array<{ texto: string; al: () => void }> = [];
+  if (iaLectura) {
+    if (iaLectura.tipo !== tipo) {
+      if (iaLectura.tipo === "transferencia" && iaLectura.cuentaId && iaLectura.destinoId) {
+        pills.push({
+          texto: `¿Traspaso ${nombre(iaLectura.cuentaId)} → ${nombre(iaLectura.destinoId)}?`,
+          al: () => alAplicarTipo("transferencia", iaLectura.cuentaId!, iaLectura.destinoId!),
+        });
+      } else {
+        pills.push({
+          texto: `¿${TIPOS.find((t) => t.id === iaLectura.tipo)?.nombre ?? "Otro"}?`,
+          al: () => alAplicarTipo(iaLectura.tipo),
+        });
+      }
+    }
+    if (tipo === "transferencia") {
+      if (iaLectura.destinoId && iaLectura.destinoId !== destinoId) {
+        pills.push({
+          texto: `Destino: ${nombre(iaLectura.destinoId)}`,
+          al: () => alAplicarDestino(iaLectura.destinoId!),
+        });
+      }
+      if (iaLectura.cuentaId && iaLectura.cuentaId !== cuentaId) {
+        pills.push({
+          texto: `Origen: ${nombre(iaLectura.cuentaId)}`,
+          al: () => alAplicarCuenta(iaLectura.cuentaId!),
+        });
+      }
+    } else if (iaLectura.cuentaId && iaLectura.cuentaId !== cuentaId) {
+      pills.push({
+        texto: `Cuenta: ${nombre(iaLectura.cuentaId)}`,
+        al: () => alAplicarCuenta(iaLectura.cuentaId!),
+      });
+    }
+  }
+
+  if (!iaCargando && pills.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5" aria-live="polite">
+      {iaCargando && (
+        <span className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[color:var(--f-borde)] px-2.5 text-[11px] font-bold text-[var(--f-tinta2)]">
+          <Sparkles className="h-3 w-3 animate-pulse" aria-hidden /> IA…
+        </span>
+      )}
+      {pills.map((p) => (
+        <button
+          key={p.texto}
+          type="button"
+          onClick={p.al}
+          className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[color:var(--f-acento)]/40 px-2.5 text-[11px] font-bold text-[color:var(--f-acento)] transition-colors hover:bg-[color:var(--f-acento)]/10"
+        >
+          <Sparkles className="h-3 w-3 shrink-0" aria-hidden />
+          {p.texto}
+        </button>
+      ))}
+    </div>
   );
 }

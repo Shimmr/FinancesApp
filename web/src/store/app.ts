@@ -1,10 +1,10 @@
-// Estado global del prototipo: zustand + persistencia en localStorage.
-// Demo 100 % local: sin backend, sin auth.
+// Estado global: zustand + persistencia en el servidor Nummus (ver lib/almacen-servidor.ts).
 
 "use client";
 
 import { create } from "zustand";
-import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { almacenServidor } from "@/lib/almacen-servidor";
 import type {
   AjustesAnimaciones,
   AjustesGraficas,
@@ -20,16 +20,6 @@ import { ANIMACIONES_DEFECTO, GRAFICAS_DEFECTO } from "@/lib/tipos";
 import { crearSemilla, hashMovimiento } from "@/lib/semilla";
 import { normalizarClave } from "@/lib/categorias";
 import { limpiarDescripcion } from "@/lib/parseo";
-
-const ALMACEN: StateStorage = {
-  getItem: (name) => (typeof window !== "undefined" ? window.localStorage.getItem(name) : null),
-  setItem: (name, value) => {
-    if (typeof window !== "undefined") window.localStorage.setItem(name, value);
-  },
-  removeItem: (name) => {
-    if (typeof window !== "undefined") window.localStorage.removeItem(name);
-  },
-};
 
 function fechaISOHoy(): string {
   const hoy = new Date();
@@ -94,9 +84,10 @@ interface Acciones {
   fijarVistaPresupuestos(vista: VistaPresupuestos): void;
   /** Diseño de la sección Ahorro. */
   fijarVistaAhorro(vista: VistaAhorro): void;
-  // Datos
+  // Datos e IA
   reiniciarDemo(): void;
   borrarTodo(): void;
+  registrarEjecucionIA(): void;
   /** Olvida las descripciones→categoría aprendidas. */
   olvidarAprendizaje(): void;
 }
@@ -319,7 +310,7 @@ export const useApp = create<EstadoApp & Acciones>()(
         set((s) => ({ ajustes: { ...s.ajustes, vistaAhorro: vista } }));
       },
 
-      // ── Datos ──
+      // ── Datos e IA ──
       reiniciarDemo() {
         // La semilla no trae memoria de categorías ni stats de IA: se limpian aparte.
         set({ ...crearSemilla(), memoriaCategorias: {} });
@@ -337,7 +328,15 @@ export const useApp = create<EstadoApp & Acciones>()(
           rutinaHecha: {},
           notasDiarias: {},
           memoriaCategorias: {},
+          ultimaIA: undefined,
+          consejosIA: 0,
         });
+      },
+      registrarEjecucionIA() {
+        set((s) => ({
+          ultimaIA: new Date().toISOString(),
+          consejosIA: (s.consejosIA ?? 0) + 1,
+        }));
       },
       olvidarAprendizaje() {
         set({ memoriaCategorias: {} });
@@ -345,7 +344,8 @@ export const useApp = create<EstadoApp & Acciones>()(
     }),
     {
       name: "finanzas-demo-v1",
-      storage: createJSONStorage(() => ALMACEN),
+      storage: createJSONStorage(() => almacenServidor),
+      skipHydration: true, // la hidrata la pantalla de acceso, una vez iniciada la sesión
       version: 4,
       migrate: (persisted) => {
         const p = (persisted ?? {}) as Partial<EstadoApp>;
@@ -382,6 +382,8 @@ export const useApp = create<EstadoApp & Acciones>()(
           notasDiarias: s.notasDiarias,
           ajustes: s.ajustes,
           memoriaCategorias: s.memoriaCategorias,
+          ultimaIA: s.ultimaIA,
+          consejosIA: s.consejosIA,
         };
         return copia;
       },

@@ -1,4 +1,4 @@
-// Finanzas · prototipo interactivo 100 % en cliente.
+// Finanzas · interfaz en cliente; los datos viven en el servidor Nummus (tras iniciar sesión).
 // Tema en vivo (CSS vars), navegación de 7 pestañas y quick-add.
 
 "use client";
@@ -18,8 +18,9 @@ import { SeccionAhorro } from "@/components/app/seccion-ahorro";
 import { SeccionHabitos } from "@/components/app/seccion-habitos";
 import { SeccionAjustes } from "@/components/app/seccion-ajustes";
 import { useUI } from "@/store/ui";
+import { PuertaSesion } from "@/components/app/puerta-sesion";
 
-export default function Home() {
+function Home() {
   const montado = useMontado();
   const tab = useUI((s) => s.tab);
   const setTab = useUI((s) => s.setTab);
@@ -79,5 +80,13 @@ export default function Home() {
       </Shell>
       <AgregarMovimiento />
     </>
+  );
+}
+
+export default function Pagina() {
+  return (
+    <PuertaSesion>
+      <Home />
+    </PuertaSesion>
   );
 }

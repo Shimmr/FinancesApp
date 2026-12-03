@@ -371,6 +371,8 @@ export function crearSemilla(): EstadoApp {
     rutinaHecha,
     notasDiarias,
     ajustes: { temaId: "oceano" },
+    ultimaIA: domingo.toISOString(),
+    consejosIA: 6,
   };
 }
 

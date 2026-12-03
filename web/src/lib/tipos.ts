@@ -232,6 +232,8 @@ export interface EstadoApp {
   /** Categorías aprendidas: descripción normalizada → id de categoría. */
   memoriaCategorias?: Record<string, string>;
   /** Última ejecución del «resumen semanal» (ISO) para el panel del servidor. */
+  ultimaIA?: string;
+  consejosIA?: number;
 }
 
 export type Lapso = "hoy" | "semana" | "mes" | "6meses" | "anio";

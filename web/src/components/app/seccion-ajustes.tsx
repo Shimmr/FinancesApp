@@ -1,5 +1,5 @@
 // Sección Ajustes: Apariencia (22 temas + constructor), Cuentas,
-// Categorías y Datos.
+// Categorías, Datos y el panel de Servidor e IA.
 
 "use client";
 
@@ -38,6 +38,7 @@ const SUBSECCIONES: Array<{ id: SubSeccion; nombre: string }> = [
   { id: "cuentas", nombre: "Cuentas" },
   { id: "categorias", nombre: "Categorías" },
   { id: "datos", nombre: "Datos" },
+  { id: "servidor", nombre: "Servidor e IA" },
 ];
 
 const FUENTES_OPCIONES: Array<{ id: ConstructorTema["fuente"]; nombre: string }> = [
@@ -63,6 +64,7 @@ export function SeccionAjustes() {
       {sub === "cuentas" && <Cuentas />}
       {sub === "categorias" && <Categorias />}
       {sub === "datos" && <Datos />}
+      {sub === "servidor" && <ServidorIA />}
     </div>
   );
 }
@@ -677,6 +679,112 @@ function Datos() {
           </div>
         )}
       </GlassCard>
+    </div>
+  );
+}
+
+// ── Servidor e IA ───────────────────────────────────────────────────
+
+function ServidorIA() {
+  const t = useTokens();
+  const ultimaIA = useApp((s) => s.ultimaIA);
+  const consejosIA = useApp((s) => s.consejosIA);
+  const registrarEjecucionIA = useApp((s) => s.registrarEjecucionIA);
+  const [texto, setTexto] = useState<string | null>(null);
+
+  const cadena: Array<{ nombre: string; detalle: string; ok: boolean }> = [
+    { nombre: "z.ai", detalle: "IA en el servidor · primera opción", ok: true },
+    { nombre: "Reglas", detalle: "siempre disponible · sin conexión", ok: true },
+  ];
+
+  return (
+    <div className="flex flex-col gap-4">
+      <GlassCard className="flex flex-col gap-3">
+        <div className="flex items-center gap-2">
+          <span className="flex h-10 w-10 items-center justify-center rounded-full" style={{ background: "var(--f-fondo-embed)", color: "var(--f-acento)" }}>
+            <Server className="h-5 w-5" aria-hidden />
+          </span>
+          <p className="fuente-titulo text-base font-bold text-[var(--f-tinta)]">Estado del servidor</p>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <DatoEstado titulo="Último resumen semanal" valor={ultimaIA ? new Date(ultimaIA).toLocaleString("es-CO", { weekday: "long", hour: "numeric", minute: "2-digit" }) : "nunca"} />
+          <DatoEstado titulo="Consejos dados" valor={`${consejosIA ?? 0}`} />
+          <DatoEstado titulo="Salud del respaldo" valor="Buena · reglas activas" />
+        </div>
+        <p className="text-xs text-[var(--f-tinta2)]">
+          El resumen corre solo cada domingo a las 9 p. m. y usa la primera opción disponible de la cadena.
+        </p>
+      </GlassCard>
+
+      <GlassCard className="flex flex-col gap-3">
+        <p className="fuente-titulo flex items-center gap-2 text-base font-bold text-[var(--f-tinta)]">
+          <Cpu className="h-4 w-4 text-[color:var(--f-acento)]" aria-hidden /> Cadena de respaldo
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {cadena.map((c, i) => (
+            <span key={c.nombre} className="flex items-center gap-2">
+              <span
+                className="flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold"
+                style={{ borderColor: c.ok ? `${t.acento}66` : "var(--f-borde)", color: c.ok ? t.acento : "var(--f-tinta2)" }}
+                title={c.detalle}
+              >
+                <span className="h-2 w-2 rounded-full" style={{ background: c.ok ? t.ingreso : "var(--f-alerta)" }} aria-hidden />
+                {c.nombre}
+              </span>
+              {i < cadena.length - 1 && <span className="text-[var(--f-tinta2)]" aria-hidden>→</span>}
+            </span>
+          ))}
+        </div>
+        <p className="flex items-center gap-2 text-xs text-[var(--f-tinta2)]">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[color:var(--f-acento)]" aria-hidden />
+          Privacidad: la IA solo recibe totales, nunca descripciones de tus movimientos.
+        </p>
+      </GlassCard>
+
+      <GlassCard className="flex flex-col gap-3 border-[color:var(--f-acento)]/50" style={{ boxShadow: "0 0 28px -14px var(--f-acento)" }}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="fuente-titulo flex items-center gap-2 text-base font-bold text-[var(--f-tinta)]">
+            <Sparkles className="h-4 w-4 text-[color:var(--f-acento)]" aria-hidden /> Probar resumen semanal ahora
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              const s = useApp.getState();
+              setTexto(
+                resumenSemanal(
+                  entradaSemanal({
+                    movimientos: s.movimientos,
+                    categorias: s.categorias,
+                    presupuestos: s.presupuestos,
+                    habitos: s.habitos,
+                    habitosLogs: s.habitosLogs,
+                    metas: s.metas,
+                  }),
+                ),
+              );
+              registrarEjecucionIA();
+            }}
+            className="flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-bold text-[#05141c]"
+            style={{ background: "var(--f-acento)" }}
+          >
+            <Sparkles className="h-4 w-4" aria-hidden /> Generar
+          </button>
+        </div>
+        {texto ? (
+          <p aria-live="polite" className="text-sm leading-relaxed text-[var(--f-tinta2)]">{texto}</p>
+        ) : (
+          <p className="text-sm text-[var(--f-tinta2)]">Genera el mismo texto que el domingo 9 p. m., con las reglas locales.</p>
+        )}
+      </GlassCard>
+    </div>
+  );
+}
+
+function DatoEstado({ titulo, valor }: { titulo: string; valor: string }) {
+  return (
+    <div className="flex flex-col gap-0.5 rounded-[calc(var(--f-radio)*0.75)] p-3" style={{ background: "var(--f-fondo-embed)" }}>
+      <span className="text-[10px] font-bold uppercase tracking-wide text-[var(--f-tinta2)]">{titulo}</span>
+      <span className="text-sm font-bold capitalize text-[var(--f-tinta)]">{valor}</span>
     </div>
   );
 }

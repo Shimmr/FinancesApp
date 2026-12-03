@@ -36,6 +36,7 @@ import { LAPSOS, GRAFICAS_DEFECTO, type TabApp } from "@/lib/tipos";
 import { fmtCOP, fmtCOPCompacto, fmtMiles, fechaLarga, isoHoy, saludo, tiempoRelativo } from "@/lib/formato";
 import { Barra, ChipLapso, CirculoIconoCategoria, GlassCard, TituloSeccion, Anillo, claseMonto } from "./ui-compartido";
 import { CalorGastos, GraficaCalorSemanas, GraficaDiaSemana, GraficaSerie, OPCIONES_CALOR, OPCIONES_DIA, OPCIONES_PRESU_MINI, OPCIONES_SERIE, SelectorEstilo } from "./graficos";
+import { AsesorIA } from "./asesor-ia";
 import { useLapsoUI } from "./lapso-ui";
 import { cn } from "@/lib/utils";
 
@@ -173,6 +174,8 @@ export function SeccionResumen({ onIrA }: { onIrA: (t: TabApp) => void }) {
         ))}
       </div>
 
+      {/* Asesor IA: consejos con acciones de 1 toque */}
+      <AsesorIA modo="finanzas" />
 
       {/* Mini-presupuestos + calor */}
       <div className="grid gap-4 lg:grid-cols-3">
