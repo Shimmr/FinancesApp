@@ -28,6 +28,14 @@ from .importer import StatementError, norm, parse_statement
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 COOKIE_SECURE = os.environ.get("FINANZAS_COOKIE_SECURE", "0") == "1"
+
+
+def single_user() -> bool:
+    """Instalación personal: sin invitaciones, registro ni gestión de personas (se lee en cada petición)."""
+    return os.environ.get("FINANZAS_SINGLE_USER", "1") == "1"
+
+
+MULTIUSER_PREFIXES = ("/api/invites", "/api/auth/register", "/api/users")
 MAX_UPLOAD = 8 * 1024 * 1024
 limiter = A.LoginLimiter()                                         # inicios de sesión, por IP
 invite_limiter = A.LoginLimiter(max_fails=8, lock_seconds=15 * 60)  # códigos de invitación erróneos
@@ -86,6 +94,8 @@ def _cross_site(request: Request) -> bool:
 async def security_headers(request: Request, call_next):
     if request.method not in SAFE_METHODS and _cross_site(request):
         resp = JSONResponse({"detail": "Origen no permitido"}, status_code=403)
+    elif single_user() and request.url.path.startswith(MULTIUSER_PREFIXES):
+        resp = JSONResponse({"detail": "No disponible: instalación de un solo usuario"}, status_code=404)
     else:
         resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -557,6 +567,62 @@ def update_prefs(body: PrefsIn, user: dict = Depends(current_user)):
     with db() as con:
         con.execute("UPDATE users SET prefs=? WHERE id=?", (json.dumps(body.model_dump()), user["id"]))
     return body.model_dump()
+
+
+# ------------------------------------------------------------------ documentos (hábitos, rutina, ajustes)
+
+DOC_KEY = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+DOC_MAX_BYTES = 1_000_000
+
+
+class DocIn(BaseModel):
+    version: int = Field(ge=0)  # versión que el cliente vio por última vez (0 = documento nuevo)
+    body: dict
+
+
+def _check_doc_key(key: str):
+    if not DOC_KEY.match(key):
+        raise HTTPException(400, "Nombre de documento no válido")
+
+
+@app.get("/api/docs")
+def list_docs(user: dict = Depends(current_user)):
+    with db() as con:
+        return rows(con.execute(
+            "SELECT key, version, updated_at FROM app_docs WHERE user_id=? ORDER BY key", (user["id"],)
+        ))
+
+
+@app.get("/api/docs/{key}")
+def get_doc(key: str, user: dict = Depends(current_user)):
+    _check_doc_key(key)
+    with db() as con:
+        r = con.execute("SELECT version, body, updated_at FROM app_docs WHERE user_id=? AND key=?",
+                        (user["id"], key)).fetchone()
+    if not r:
+        return {"key": key, "version": 0, "body": None, "updated_at": None}
+    return {"key": key, "version": r["version"], "body": json.loads(r["body"]), "updated_at": r["updated_at"]}
+
+
+@app.put("/api/docs/{key}")
+def put_doc(key: str, body: DocIn, user: dict = Depends(current_user)):
+    """Guarda solo si nadie lo cambió desde la versión que el cliente vio; si no, 409 con la versión actual."""
+    _check_doc_key(key)
+    raw = json.dumps(body.body, ensure_ascii=False, separators=(",", ":"))
+    if len(raw.encode()) > DOC_MAX_BYTES:
+        raise HTTPException(413, "El documento es demasiado grande")
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        r = con.execute("SELECT version FROM app_docs WHERE user_id=? AND key=?", (user["id"], key)).fetchone()
+        current = r["version"] if r else 0
+        if body.version != current:
+            return JSONResponse({"detail": "Cambió en otro dispositivo", "version": current}, status_code=409)
+        if r:
+            con.execute("UPDATE app_docs SET version=version+1, body=?, updated_at=datetime('now') "
+                        "WHERE user_id=? AND key=?", (raw, user["id"], key))
+        else:
+            con.execute("INSERT INTO app_docs(user_id, key, version, body) VALUES (?,?,1,?)", (user["id"], key, raw))
+    return {"key": key, "version": current + 1}
 
 
 # ------------------------------------------------------------------ usuarios (solo propietario)

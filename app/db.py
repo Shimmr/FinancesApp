@@ -9,7 +9,7 @@ DB_PATH = os.path.abspath(
     or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "finanzas.db")
 )
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # Esquema v3. v2 = multiusuario (las bases v1 se migran con migrate_v1_to_v2()); v3 añade metas de ahorro.
 # v4 añade users.email y users.prefs (migración aditiva en init_db) y ajustes de copia de seguridad (tabla settings).
@@ -17,6 +17,7 @@ SCHEMA_VERSION = 8
 # v6 añade la tabla imports y transactions.import_id, para ver y deshacer cada extracto importado.
 # v7 añade la tabla shortcuts (atajos de gasto frecuente).
 # v8 añade transactions.client_id: id que pone el celular, para que reenviar lo anotado sin conexión no duplique.
+# v9 añade app_docs: documentos JSON por usuario (hábitos, rutina, ajustes) con número de versión para no pisar cambios.
 # Todas las sentencias son CREATE ... IF NOT EXISTS, así que aplicarlas sobre una base v2 es la migración a v3.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -157,6 +158,15 @@ CREATE TABLE IF NOT EXISTS savings_entries (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_entries_goal ON savings_entries(goal_id);
+
+CREATE TABLE IF NOT EXISTS app_docs (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  body TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, key)
+);
 """
 
 # Iconos válidos (los dibuja app/static/icons.js; '' = se adivina por el nombre)

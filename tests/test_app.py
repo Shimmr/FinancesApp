@@ -7,6 +7,7 @@ import tempfile
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ["FINANZAS_SINGLE_USER"] = "0"  # las pruebas de personas e invitaciones necesitan el modo multiusuario
 os.environ["FINANZAS_DB"] = os.path.join(tempfile.mkdtemp(), "inicial.db")
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -146,8 +147,10 @@ def test_flow():
         assert p["rows"][1]["key"] != p["rows"][2]["key"]  # compras idénticas el mismo día
 
         rows = [{k: r[k] for k in ("key", "date", "amount", "description", "category_id")} for r in p["rows"]]
-        assert c.post("/api/import/commit", json={"account_id": acc, "rows": rows}).json() == {"inserted": 6, "skipped": 0}
-        assert c.post("/api/import/commit", json={"account_id": acc, "rows": rows}).json() == {"inserted": 0, "skipped": 6}
+        r1 = c.post("/api/import/commit", json={"account_id": acc, "rows": rows}).json()
+        assert (r1["inserted"], r1["skipped"]) == (6, 0) and r1["import_id"]
+        r2 = c.post("/api/import/commit", json={"account_id": acc, "rows": rows}).json()
+        assert (r2["inserted"], r2["skipped"]) == (0, 6) and r2["import_id"] is None
         again = c.post("/api/import/preview", files={"file": ("e.csv", CSV_BANCO.encode("cp1252"), "text/csv")},
                        data={"account_id": acc}).json()
         assert again["stats"]["duplicates"] == 6 and again["stats"]["new"] == 0
@@ -661,7 +664,7 @@ def test_migration_from_single_user():
     make_legacy_db(path)
     with TestClient(app) as c:  # arrancar la app migra la base de datos
         con = sqlite3.connect(path)
-        assert con.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert con.execute("PRAGMA user_version").fetchone()[0] == D.SCHEMA_VERSION
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
         assert con.execute("SELECT value FROM settings WHERE key='pw_hash'").fetchone() is None
         con.close()
@@ -825,6 +828,28 @@ def test_periodic_backup():
         os.environ.pop("FINANZAS_BACKUP_DIR")
 
 
+def test_single_user_mode_and_docs():
+    os.environ["FINANZAS_SINGLE_USER"] = "1"
+    try:
+        fresh()
+        with TestClient(app) as c:
+            setup_owner(c)
+            for method, path in (("get", "/api/users"), ("post", "/api/invites"), ("post", "/api/auth/register")):
+                assert getattr(c, method)(path).status_code == 404, path
+            assert c.get("/api/docs/habitos").json() == {"key": "habitos", "version": 0, "body": None, "updated_at": None}
+            assert c.get("/api/docs/MALO!").status_code in (400, 404)
+            assert c.put("/api/docs/habitos", json={"version": 0, "body": {"a": 1}}).json() == {"key": "habitos", "version": 1}
+            assert c.put("/api/docs/habitos", json={"version": 0, "body": {"a": 2}}).status_code == 409
+            r = c.put("/api/docs/habitos", json={"version": 1, "body": {"a": 3, "ñ": "ü"}}).json()
+            assert r["version"] == 2
+            got = c.get("/api/docs/habitos").json()
+            assert got["version"] == 2 and got["body"] == {"a": 3, "ñ": "ü"}
+            assert [d["key"] for d in c.get("/api/docs").json()] == ["habitos"]
+            assert c.put("/api/docs/grande", json={"version": 0, "body": {"x": "y" * 1_100_000}}).status_code == 413
+    finally:
+        os.environ["FINANZAS_SINGLE_USER"] = "0"
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     order = [test_parse_amount, test_parse_date, test_flow, test_login_lockout, test_registration_and_roles,
@@ -832,7 +857,7 @@ if __name__ == "__main__":
              test_csrf_and_sanitizing, test_invite_lifecycle,
              test_invite_bruteforce_is_limited, test_user_management, test_migration_from_single_user,
              test_migration_of_unconfigured_install, test_env_bootstrap_user, test_email_and_prefs,
-             test_periodic_backup]
+             test_periodic_backup, test_single_user_mode_and_docs]
     assert set(order) == set(tests), "falta registrar una prueba"
     for t in order:
         t()
