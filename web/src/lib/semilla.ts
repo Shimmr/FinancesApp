@@ -409,8 +409,9 @@ export function extractoEjemploCSV(): string {
     const mm = String(d.getMonth() + 1).padStart(2, "0");
     const [desc, valor] = plantillas[i];
     const m = valor + Math.floor(rng() * 2000) - 1000;
-    const formato = new Intl.NumberFormat("es-CO", { minimumFractionDigits: 2 }).format(m);
-    filas.push(`${dd}/${mm}/${d.getFullYear()};${desc};${formato};${desc.includes("NOMINA") ? "credito" : "debito"}`);
+    const esIngreso = desc.includes("NOMINA");
+    const formato = new Intl.NumberFormat("es-CO", { minimumFractionDigits: 2 }).format(esIngreso ? m : -m);
+    filas.push(`${dd}/${mm}/${d.getFullYear()};${desc};${formato};${esIngreso ? "credito" : "debito"}`);
   }
   return filas.join("\n");
 }

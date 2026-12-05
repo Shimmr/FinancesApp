@@ -19,10 +19,11 @@ interface Opciones {
 
 export async function api<T>(ruta: string, opciones: Opciones = {}): Promise<T> {
   const tieneCuerpo = opciones.body !== undefined;
+  const esForm = opciones.body instanceof FormData; // el navegador pone solo el Content-Type de los formularios
   const r = await fetch(`/n${ruta}`, {
     method: opciones.method ?? "GET",
-    headers: tieneCuerpo ? { "Content-Type": "application/json" } : undefined,
-    body: tieneCuerpo ? JSON.stringify(opciones.body) : undefined,
+    headers: tieneCuerpo && !esForm ? { "Content-Type": "application/json" } : undefined,
+    body: !tieneCuerpo ? undefined : esForm ? (opciones.body as FormData) : JSON.stringify(opciones.body),
     credentials: "same-origin",
     cache: "no-store",
     keepalive: opciones.keepalive,

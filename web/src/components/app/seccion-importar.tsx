@@ -1,5 +1,5 @@
-// Sección Importar: carga CSV real + extracto de ejemplo, parser propio
-// en cliente, mapeo de columnas, vista previa y dedupe.
+// Sección Importar: el servidor lee el extracto (CSV, Excel o PDF); aquí se ajustan las columnas,
+// se revisa la vista previa y se guardan los movimientos sin duplicar.
 
 "use client";
 
@@ -10,9 +10,11 @@ import { useToast } from "@/hooks/use-toast";
 import { autocategorizar } from "@/lib/reglas";
 import { extractoEjemploCSV } from "@/lib/semilla";
 import { fechaCorta, fmtCOP } from "@/lib/formato";
+import { api, ApiError } from "@/lib/nummus";
 import { Chip, GlassCard, TituloSeccion, Vacio } from "./ui-compartido";
 import { cn } from "@/lib/utils";
 
+/** Convención de la pantalla: monto positivo = gasto, negativo = ingreso. */
 interface FilaCruda {
   fecha: string;
   descripcion: string;
@@ -21,98 +23,22 @@ interface FilaCruda {
   categoriaId: string;
 }
 
-interface TablaCSV {
-  columnas: string[];
-  filas: string[][];
+interface Lectura {
+  headers: string[];
+  mapping: { date: number | null; desc: number | null; amount: number | null; debit: number | null; credit: number | null };
+  mode: string;
+  rows: { date: string; amount: number; description: string }[];
+  skipped: number;
+  warnings: string[];
 }
 
-// ── Parser propio ───────────────────────────────────────────────────
+type Ajustes = Partial<Record<"col_date" | "col_desc" | "col_amount", number>> & { date_order?: "dmy" | "mdy" };
 
-function detectarSeparador(linea: string): string {
-  const cuentas: Array<[string, number]> = [
-    [";", (linea.match(/;/g) ?? []).length],
-    ["\t", (linea.match(/\t/g) ?? []).length],
-    [",", (linea.match(/,/g) ?? []).length],
-  ];
-  cuentas.sort((a, b) => b[1] - a[1]);
-  return cuentas[0][1] > 0 ? cuentas[0][0] : ";";
-}
-
-function parsearFecha(v: string): string | null {
-  const s = v.trim();
-  let m = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/);
-  if (m) {
-    const dia = m[1].padStart(2, "0");
-    const mes = m[2].padStart(2, "0");
-    const anio = m[3].length === 2 ? `20${m[3]}` : m[3];
-    return `${anio}-${mes}-${dia}`;
-  }
-  m = s.match(/^(\d{4})[/\-.](\d{1,2})[/\-.](\d{1,2})$/);
-  if (m) {
-    return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
-  }
-  return null;
-}
-
-function parsearMonto(v: string): number | null {
-  let s = v.trim().replace(/[^\d.,\-()]/g, "");
-  if (!s) return null;
-  let negativo = false;
-  if (s.startsWith("(") && s.endsWith(")")) {
-    negativo = true;
-    s = s.slice(1, -1);
-  }
-  // «1.234.567,89» → 1234567.89 · «1,234.56» → 1234.56
-  if (s.includes(",") && s.includes(".")) {
-    if (s.lastIndexOf(",") > s.lastIndexOf(".")) s = s.replace(/\./g, "").replace(",", ".");
-    else s = s.replace(/,/g, "");
-  } else if (s.includes(",")) {
-    s = s.replace(/\./g, "").replace(",", ".");
-  }
-  const n = parseFloat(s);
-  if (Number.isNaN(n)) return null;
-  return negativo ? -Math.abs(n) : n;
-}
-
-function parsearCSV(texto: string): TablaCSV {
-  const lineas = texto.split(/\r?\n/).filter((l) => l.trim() !== "");
-  if (lineas.length === 0) return { columnas: [], filas: [] };
-  const sep = detectarSeparador(lineas[0]);
-  const filasCrudas = lineas.map((l) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, "")));
-  const primera = filasCrudas[0];
-  const pareceCabecera = primera.some((c) => /[a-záéíóúñ]{3,}/i.test(c) && !parsearMonto(c));
-  if (pareceCabecera) {
-    return { columnas: primera, filas: filasCrudas.slice(1) };
-  }
-  const n = primera.length;
-  return { columnas: Array.from({ length: n }, (_, i) => `Columna ${i + 1}`), filas: filasCrudas };
-}
-
-function adivinarColumnas(tabla: TablaCSV): { fecha: number; descripcion: number; monto: number } {
-  const guess = (re: RegExp, exclude?: number[]) => {
-    const idx = tabla.columnas.findIndex((c, i) => re.test(c.toLowerCase()) && !(exclude ?? []).includes(i));
-    return idx;
-  };
-  let fecha = guess(/fecha|date|día|dia/);
-  let monto = guess(/valor|monto|importe|amount|saldo|cantidad/);
-  let descripcion = guess(/desc|concepto|detalle|narrativa|referencia|observ/);
-  if (fecha < 0) {
-    // Heurística: la primera columna parseable como fecha.
-    fecha = tabla.filas[0]?.findIndex((c) => parsearFecha(c) != null) ?? -1;
-    if (fecha < 0) fecha = 0;
-  }
-  if (monto < 0) {
-    monto = tabla.filas[0]?.findIndex((c, i) => i !== fecha && parsearMonto(c) != null) ?? -1;
-    if (monto < 0) monto = Math.min(1, tabla.columnas.length - 1);
-  }
-  if (descripcion < 0) {
-    descripcion = tabla.columnas.findIndex((_, i) => i !== fecha && i !== monto);
-    if (descripcion < 0) descripcion = 0;
-  }
-  return { fecha, descripcion, monto };
-}
-
-// ── Sección ─────────────────────────────────────────────────────────
+const CAMPOS_COLUMNA = [
+  ["Fecha", "col_date", "date"],
+  ["Descripción", "col_desc", "desc"],
+  ["Monto", "col_amount", "amount"],
+] as const;
 
 export function SeccionImportar() {
   const cuentas = useApp((s) => s.cuentas);
@@ -121,58 +47,65 @@ export function SeccionImportar() {
   const { toast } = useToast();
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const [tabla, setTabla] = useState<TablaCSV | null>(null);
-  const [nombreArchivo, setNombreArchivo] = useState("");
-  const [mapa, setMapa] = useState({ fecha: 0, descripcion: 1, monto: 2 });
+  const [archivo, setArchivo] = useState<File | null>(null);
+  const [lectura, setLectura] = useState<Lectura | null>(null);
+  const [ajustes, setAjustes] = useState<Ajustes>({});
   const [invertir, setInvertir] = useState(false);
   const [filas, setFilas] = useState<FilaCruda[]>([]);
   const [cuentaId, setCuentaId] = useState("");
+  const [clave, setClave] = useState("");
+  const [pideClave, setPideClave] = useState(false);
+  const [cargando, setCargando] = useState(false);
 
   const activas = useMemo(() => cuentas.filter((c) => !c.archivada), [cuentas]);
   const catsGasto = useMemo(() => categorias.filter((c) => c.tipo !== "ingreso"), [categorias]);
 
-  function cargarTexto(texto: string, nombre: string) {
-    const t = parsearCSV(texto);
-    if (t.filas.length === 0) {
-      toast({ title: "No pude leer el archivo", description: "Revisa que sea un CSV con filas." });
-      return;
-    }
-    setTabla(t);
-    setNombreArchivo(nombre);
-    const m = adivinarColumnas(t);
-    setMapa(m);
-    setCuentaId(activas[0]?.id ?? "");
-    recalcularFilas(t, m, false);
-    toast({ title: "Archivo leído", description: `${t.filas.length} filas · ${nombre}` });
-  }
-
-  function recalcularFilas(t: TablaCSV, m: typeof mapa, inv: boolean) {
-    const nuevas: FilaCruda[] = [];
-    for (const fila of t.filas) {
-      const fecha = parsearFecha(fila[m.fecha] ?? "") ?? "";
-      const descripcion = (fila[m.descripcion] ?? "").trim();
-      const bruto = parsearMonto(fila[m.monto] ?? "");
-      if (!fecha || !descripcion || bruto == null) continue;
-      const monto = inv ? -bruto : bruto;
-      const sugerida = autocategorizar(descripcion);
+  function construirFilas(rows: Lectura["rows"], invertido: boolean): FilaCruda[] {
+    return rows.map((r) => {
+      const monto = invertido ? r.amount : -r.amount; // el servidor usa gasto negativo
+      const sugerida = autocategorizar(r.description);
       const cat = categorias.find((c) => c.nombre === sugerida);
-      nuevas.push({ fecha, descripcion, monto, incluir: true, categoriaId: monto >= 0 ? (cat?.id ?? "") : "" });
-    }
-    setFilas(nuevas);
+      const encaja = cat && (monto >= 0) === (cat.tipo !== "ingreso");
+      return { fecha: r.date, descripcion: r.description, monto, incluir: true, categoriaId: encaja ? cat.id : "" };
+    });
   }
 
-  function cambiarMapa(cambios: Partial<typeof mapa>) {
-    if (!tabla) return;
-    const m = { ...mapa, ...cambios };
-    setMapa(m);
-    recalcularFilas(tabla, m, invertir);
+  async function leer(arch: File, nuevos: Ajustes = ajustes, claveUsada: string = clave) {
+    const datos = new FormData();
+    datos.append("file", arch);
+    for (const [k, v] of Object.entries(nuevos)) if (v !== undefined) datos.append(k, String(v));
+    if (claveUsada) datos.append("password", claveUsada);
+    setCargando(true);
+    try {
+      const r = await api<Lectura>("/import/parse", { method: "POST", body: datos });
+      setArchivo(arch);
+      setAjustes(nuevos);
+      setLectura(r);
+      setPideClave(false);
+      setFilas(construirFilas(r.rows, invertir));
+      setCuentaId((previa) => previa || activas[0]?.id || "");
+      toast({ title: "Archivo leído", description: `${r.rows.length} movimientos · ${arch.name}` });
+      for (const aviso of r.warnings) toast({ title: "Revisa esto", description: aviso });
+    } catch (e) {
+      const mensaje = e instanceof ApiError ? e.message : "No pude conectar con el servidor.";
+      if (/contraseña/i.test(mensaje)) {
+        setArchivo(arch);
+        setPideClave(true);
+      }
+      toast({ title: "No pude leer el archivo", description: mensaje });
+    } finally {
+      setCargando(false);
+    }
+  }
+
+  function cambiarAjuste(cambio: Ajustes) {
+    if (archivo) void leer(archivo, { ...ajustes, ...cambio });
   }
 
   function cambiarInvertir() {
-    if (!tabla) return;
     const inv = !invertir;
     setInvertir(inv);
-    recalcularFilas(tabla, mapa, inv);
+    if (lectura) setFilas(construirFilas(lectura.rows, inv));
   }
 
   function guardar() {
@@ -203,10 +136,13 @@ export function SeccionImportar() {
   }
 
   function reiniciar() {
-    setTabla(null);
+    setArchivo(null);
+    setLectura(null);
+    setAjustes({});
     setFilas([]);
-    setNombreArchivo("");
     setInvertir(false);
+    setClave("");
+    setPideClave(false);
     if (inputRef.current) inputRef.current.value = "";
   }
 
@@ -215,55 +151,69 @@ export function SeccionImportar() {
 
   return (
     <div className="flex flex-col gap-4">
-      <TituloSeccion derecha={<span className="text-xs font-semibold text-[var(--f-tinta2)]">CSV bancario</span>}>
+      <TituloSeccion derecha={<span className="text-xs font-semibold text-[var(--f-tinta2)]">CSV · Excel · PDF</span>}>
         Importar
       </TituloSeccion>
 
-      {!tabla ? (
+      {!lectura ? (
         <GlassCard className="flex flex-col gap-4">
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
+            disabled={cargando}
             className="flex min-h-40 w-full flex-col items-center justify-center gap-3 rounded-[var(--f-radio)] border-2 border-dashed border-[color:var(--f-borde)] p-6 transition-colors hover:border-[color:var(--f-acento)]"
           >
             <span className="flex h-14 w-14 items-center justify-center rounded-full" style={{ background: "var(--f-fondo-embed)", color: "var(--f-acento)" }}>
               <FileUp className="h-7 w-7" aria-hidden />
             </span>
             <span className="text-center">
-              <span className="block text-sm font-bold text-[var(--f-tinta)]">Suelta o elige tu extracto CSV</span>
-              <span className="block text-xs text-[var(--f-tinta2)]">Detecto el separador, las fechas y los montos colombianos (1.234.567,89)</span>
+              <span className="block text-sm font-bold text-[var(--f-tinta)]">Suelta o elige tu extracto</span>
+              <span className="block text-xs text-[var(--f-tinta2)]">CSV, Excel (.xlsx) o PDF · detecto separador, fechas y montos colombianos (1.234.567,89)</span>
             </span>
           </button>
           <input
             ref={inputRef}
             type="file"
-            accept=".csv,text/csv,text/plain"
+            accept=".csv,.tsv,.txt,.xlsx,.xlsm,.pdf,text/csv,text/plain,application/pdf"
             className="sr-only"
-            aria-label="Archivo CSV"
-            onChange={async (e) => {
-              const archivo = e.target.files?.[0];
-              if (!archivo) return;
-              const texto = await archivo.text();
-              cargarTexto(texto, archivo.name);
+            aria-label="Archivo del extracto"
+            onChange={(e) => {
+              const elegido = e.target.files?.[0];
+              if (elegido) void leer(elegido, {});
             }}
           />
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => cargarTexto(extractoEjemploCSV(), "extracto-ejemplo.csv")}
+              onClick={() => void leer(new File([extractoEjemploCSV()], "extracto-ejemplo.csv", { type: "text/csv" }), {})}
               className="flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-bold text-[#05141c]"
               style={{ background: "var(--f-acento)" }}
             >
               <Upload className="h-4 w-4" aria-hidden /> Probar con extracto de ejemplo
             </button>
-            <span
-              className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-full border border-[color:var(--f-borde)] px-3 py-1.5 text-xs font-bold text-[var(--f-tinta2)] opacity-60"
-              title="disponible en la app real"
-              aria-label="XLSX disponible en la app real"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden /> XLSX · disponible en la app real
-            </span>
+            {cargando && <span className="text-xs font-semibold text-[var(--f-tinta2)]">Leyendo…</span>}
           </div>
+          {pideClave && archivo && (
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void leer(archivo, ajustes, clave);
+              }}
+            >
+              <input
+                type="password"
+                value={clave}
+                onChange={(e) => setClave(e.target.value)}
+                placeholder="Contraseña del PDF"
+                aria-label="Contraseña del PDF"
+                className="min-h-11 flex-1 rounded-[calc(var(--f-radio)*0.75)] border border-[color:var(--f-borde)] bg-[color:var(--f-fondo-embed)] px-3 text-sm text-[var(--f-tinta)] focus:border-[color:var(--f-acento)] focus:outline-none"
+              />
+              <button type="submit" className="min-h-11 rounded-full px-4 text-sm font-bold text-[#05141c]" style={{ background: "var(--f-acento)" }}>
+                Leer PDF
+              </button>
+            </form>
+          )}
         </GlassCard>
       ) : (
         <>
@@ -271,7 +221,7 @@ export function SeccionImportar() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="flex items-center gap-2 text-sm font-bold text-[var(--f-tinta)]">
                 <FileSpreadsheet className="h-4 w-4 text-[color:var(--f-acento)]" aria-hidden />
-                {nombreArchivo}
+                {archivo?.name}
               </p>
               <button
                 type="button"
@@ -282,36 +232,43 @@ export function SeccionImportar() {
               </button>
             </div>
 
-            {/* Mapeo de columnas */}
-            <div className="grid gap-3 sm:grid-cols-3">
-              {(
-                [
-                  ["Fecha", "fecha"],
-                  ["Descripción", "descripcion"],
-                  ["Monto", "monto"],
-                ] as const
-              ).map(([etiqueta, campo]) => (
-                <label key={campo} className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--f-tinta2)]">
-                  {etiqueta}
-                  <select
-                    value={mapa[campo]}
-                    onChange={(e) => cambiarMapa({ [campo]: Number(e.target.value) })}
-                    className="min-h-11 rounded-[calc(var(--f-radio)*0.75)] border border-[color:var(--f-borde)] bg-[color:var(--f-fondo-embed)] px-2 text-sm font-semibold normal-case text-[var(--f-tinta)] focus:border-[color:var(--f-acento)] focus:outline-none"
-                  >
-                    {tabla.columnas.map((c, i) => (
-                      <option key={i} value={i}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
-            </div>
+            {/* Ajuste de columnas (solo CSV/Excel; el PDF no tiene columnas) */}
+            {lectura.headers.length > 0 && (
+              <div className="grid gap-3 sm:grid-cols-3">
+                {CAMPOS_COLUMNA.map(([etiqueta, campo, clave2]) => (
+                  <label key={campo} className="flex flex-col gap-1 text-xs font-bold uppercase tracking-wide text-[var(--f-tinta2)]">
+                    {etiqueta}
+                    <select
+                      value={lectura.mapping[clave2] ?? -1}
+                      disabled={cargando}
+                      onChange={(e) => cambiarAjuste({ [campo]: Number(e.target.value) })}
+                      className="min-h-11 rounded-[calc(var(--f-radio)*0.75)] border border-[color:var(--f-borde)] bg-[color:var(--f-fondo-embed)] px-2 text-sm font-semibold normal-case text-[var(--f-tinta)] focus:border-[color:var(--f-acento)] focus:outline-none"
+                    >
+                      {lectura.mapping[clave2] == null && <option value={-1}>—</option>}
+                      {lectura.headers.map((c, i) => (
+                        <option key={i} value={i}>
+                          {c || `Columna ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2">
               <Chip activo={invertir} onClick={cambiarInvertir} title="Cambia créditos por débitos según tu banco">
                 Invertir signo
               </Chip>
+              {lectura.mode !== "pdf" && (
+                <Chip
+                  activo={ajustes.date_order === "mdy"}
+                  onClick={() => cambiarAjuste({ date_order: ajustes.date_order === "mdy" ? "dmy" : "mdy" })}
+                  title="Actívalo si tus fechas vienen como mes/día/año"
+                >
+                  Fecha mes/día
+                </Chip>
+              )}
               <label className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-[var(--f-tinta2)]">
                 Cuenta destino
                 <select
@@ -333,7 +290,7 @@ export function SeccionImportar() {
           {filas.length === 0 ? (
             <Vacio
               titulo="Ninguna fila válida"
-              texto="No pude interpretar las columnas. Ajusta el mapeo de arriba (fecha, descripción y monto)."
+              texto="No encontré movimientos. Prueba con otras columnas o con el orden de fecha."
               icono={<FileUp className="h-7 w-7" aria-hidden />}
             />
           ) : (

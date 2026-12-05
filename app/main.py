@@ -1594,6 +1594,32 @@ def import_preview(
     return parsed
 
 
+@app.post("/api/import/parse")
+def import_parse(
+    file: UploadFile = File(...),
+    col_date: Optional[int] = Form(None), col_desc: Optional[int] = Form(None),
+    col_amount: Optional[int] = Form(None), col_debit: Optional[int] = Form(None),
+    col_credit: Optional[int] = Form(None), header_row: Optional[int] = Form(None),
+    invert: bool = Form(False), date_order: str = Form("dmy"), password: Optional[str] = Form(None),
+    user: dict = Depends(current_user),
+):
+    """Solo lee el extracto (CSV, Excel o PDF) y devuelve los movimientos: no toca ninguna cuenta.
+    La interfaz decide dónde guardarlos y detecta los duplicados con sus propios datos."""
+    data = file.file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "El archivo supera 8 MB")
+    if date_order not in ("dmy", "mdy"):
+        raise HTTPException(400, "Orden de fecha inválido")
+    overrides = dict(col_date=col_date, col_desc=col_desc, col_amount=col_amount, col_debit=col_debit,
+                     col_credit=col_credit, header_row=header_row, invert=invert, date_order=date_order,
+                     password=(password or "")[:200] or None)
+    try:
+        parsed = parse_statement(file.filename or "", data, overrides)
+    except StatementError as e:
+        raise HTTPException(400, str(e))
+    return parsed
+
+
 @app.post("/api/import/commit")
 def import_commit(body: ImportCommit, user: dict = Depends(current_user)):
     inserted = 0

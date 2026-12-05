@@ -850,6 +850,27 @@ def test_single_user_mode_and_docs():
         os.environ["FINANZAS_SINGLE_USER"] = "0"
 
 
+def test_import_parse_is_stateless():
+    fresh()
+    with TestClient(app) as c:
+        setup_owner(c)
+        csv = ("Fecha;Descripción;Valor\n03/11/2026;PAGO NOMINA;2.850.000,00\n04/11/2026;COMPRA EXITO;-172.400,50\n"
+               "04/11/2026;COMPRA EXITO;-172.400,50\n")
+        r = c.post("/api/import/parse", files={"file": ("e.csv", csv.encode(), "text/csv")})
+        assert r.status_code == 200, r.text
+        j = r.json()
+        assert [(x["date"], x["amount"]) for x in j["rows"]] == [
+            ("2026-11-03", 2850000.0), ("2026-11-04", -172400.5), ("2026-11-04", -172400.5)]
+        assert j["headers"] == ["Fecha", "Descripción", "Valor"] and j["mapping"]["amount"] == 2
+        r = c.post("/api/import/parse", data={"col_desc": "0"}, files={"file": ("e.csv", csv.encode(), "text/csv")})
+        assert r.status_code == 200 and r.json()["rows"][0]["description"] == "03/11/2026"
+        r = c.post("/api/import/parse", data={"invert": "true"}, files={"file": ("e.csv", csv.encode(), "text/csv")})
+        assert r.json()["rows"][0]["amount"] == -2850000.0
+        assert c.post("/api/import/parse", files={"file": ("e.csv", b"", "text/csv")}).status_code == 400
+        c.cookies.clear()
+        assert c.post("/api/import/parse", files={"file": ("e.csv", csv.encode(), "text/csv")}).status_code == 401
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     order = [test_parse_amount, test_parse_date, test_flow, test_login_lockout, test_registration_and_roles,
@@ -857,7 +878,8 @@ if __name__ == "__main__":
              test_csrf_and_sanitizing, test_invite_lifecycle,
              test_invite_bruteforce_is_limited, test_user_management, test_migration_from_single_user,
              test_migration_of_unconfigured_install, test_env_bootstrap_user, test_email_and_prefs,
-             test_periodic_backup, test_single_user_mode_and_docs]
+             test_periodic_backup, test_single_user_mode_and_docs,
+             test_import_parse_is_stateless]
     assert set(order) == set(tests), "falta registrar una prueba"
     for t in order:
         t()

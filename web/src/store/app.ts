@@ -142,8 +142,12 @@ export const useApp = create<EstadoApp & Acciones>()(
         );
         const creados: EstadoApp["movimientos"] = [];
         let duplicados = 0;
+        const repetidas = new Map<string, number>(); // dos compras iguales el mismo día no son duplicado
         for (const f of filas) {
-          const hash = hashMovimiento(f.fecha, f.descripcion, f.monto);
+          const base = hashMovimiento(f.fecha, f.descripcion, f.monto);
+          const n = repetidas.get(base) ?? 0;
+          repetidas.set(base, n + 1);
+          const hash = n === 0 ? base : `${base}#${n}`;
           if (existentes.has(hash)) {
             duplicados++;
             continue;
