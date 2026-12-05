@@ -16,3 +16,5 @@ Solo la interfaz se publica, en `127.0.0.1:3000`.
 Actualizar: `git pull` (o clonar el bundle nuevo) y `docker compose up -d --build`.
 Ver errores: `docker compose logs -f`. Estado: `docker compose ps`.
 Si la IA falla, la app sigue con reglas locales; la causa suele estar en `docker compose logs web`.
+
+Sin conexión: si el servidor se cae, la app sigue funcionando con la copia de ese dispositivo, avisa con «Sin conexión» y envía lo pendiente al volver (también si recargas o cierras). Si dos dispositivos cambiaron cosas distintas, se unen; si tocaron lo mismo, gana lo editado más tarde. Pruebas de la fusión: `cd web && npm test`.
