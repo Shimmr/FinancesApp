@@ -1,10 +1,10 @@
 // POST /api/interpretar — IA que lee una frase libre y la convierte en
-// movimiento (monto, tipo, categoría, cuentas). Backend con z-ai-web-dev-sdk.
+// movimiento (monto, tipo, categoría, cuentas). Backend con la API de z.ai.
 // Cascada del quick-add: reglas locales → ESTA IA → manual. Si algo falla,
 // responde { ok: false } y el cliente sigue con las reglas (silencioso).
 
 import { NextRequest, NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import { ZAI, sesionValida } from "@/lib/zai";
 import { parseJSONIA } from "@/lib/json-ia";
 
 export const runtime = "nodejs";
@@ -111,6 +111,9 @@ Reglas:
 Responde SOLO el JSON.`;
 
 export async function POST(req: NextRequest) {
+  if (!(await sesionValida(req))) {
+    return NextResponse.json({ ok: false, error: "sin sesión" }, { status: 401 });
+  }
   let texto = "";
   let cuentas: CuentaIn[] = [];
   let categorias: CategoriaIn[] = [];

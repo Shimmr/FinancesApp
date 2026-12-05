@@ -36,6 +36,27 @@ interface MensajeChat {
   texto: string;
   /** Etiquetas de acciones que la app ejecutó tras este mensaje. */
   aplicadas?: string[];
+  /** Datos tal como estaban antes de aplicar las acciones, para poder deshacerlas. */
+  foto?: Record<string, unknown>;
+}
+
+const CAMPOS_FOTO = [
+  "cuentas",
+  "categorias",
+  "movimientos",
+  "presupuestos",
+  "metas",
+  "memoriaCategorias",
+  "habitos",
+  "habitosLogs",
+  "rutina",
+  "rutinaHecha",
+  "notasDiarias",
+] as const;
+
+function tomarFoto(): Record<string, unknown> {
+  const estado = useApp.getState() as unknown as Record<string, unknown>;
+  return Object.fromEntries(CAMPOS_FOTO.map((c) => [c, estado[c]]));
 }
 
 const NIVELES = ["Rodillas", "Inclinadas", "Completas"] as const;
@@ -655,10 +676,14 @@ export function BurbujaIA() {
       };
       if (json.ok && typeof json.texto === "string" && json.texto.trim()) {
         registrarEjecucionIA();
+        const foto = tomarFoto();
         const aplicadas = (json.acciones ?? [])
           .map((a) => (a && typeof a === "object" ? aplicarAccion(a) : null))
           .filter((e): e is string => e != null);
-        setMensajes((m) => [...m, { rol: "ia", texto: json.texto as string, aplicadas }]);
+        setMensajes((m) => [
+          ...m,
+          { rol: "ia", texto: json.texto as string, aplicadas, foto: aplicadas.length > 0 ? foto : undefined },
+        ]);
       } else {
         throw new Error("sin IA");
       }
@@ -667,6 +692,14 @@ export function BurbujaIA() {
     } finally {
       setPensando(false);
     }
+  }
+
+  function deshacer(indice: number) {
+    const foto = mensajes[indice]?.foto;
+    if (!foto) return;
+    useApp.setState(foto);
+    setMensajes((ms) => ms.map((x, i) => (i === indice ? { ...x, foto: undefined, aplicadas: ["Cambios deshechos"] } : x)));
+    toast({ title: "Cambios deshechos", description: "Todo quedó como estaba antes de la respuesta del asistente." });
   }
 
   function reiniciarCharla() {
@@ -799,6 +832,15 @@ export function BurbujaIA() {
                           {e}
                         </span>
                       ))}
+                      {m.foto && i === mensajes.length - 1 && (
+                        <button
+                          type="button"
+                          onClick={() => deshacer(i)}
+                          className="inline-flex min-h-8 items-center rounded-full border border-[color:var(--f-borde)] px-2.5 text-[11px] font-bold text-[var(--f-tinta2)] hover:text-[var(--f-tinta)]"
+                        >
+                          Deshacer
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

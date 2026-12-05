@@ -1,10 +1,10 @@
 // POST /api/asesor — IA que revisa el resumen de los datos del usuario
 // (finanzas o rutina de hábitos) y devuelve hallazgos + sugerencias
-// accionables. Backend con z-ai-web-dev-sdk (gratuito). Si algo falla,
+// accionables. Backend con la API de z.ai (modelo gratuito). Si algo falla,
 // responde { ok: false } y el cliente usa sus reglas locales (modo básico).
 
 import { NextRequest, NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import { ZAI, sesionValida } from "@/lib/zai";
 import { parseJSONIA } from "@/lib/json-ia";
 
 export const runtime = "nodejs";
@@ -211,6 +211,9 @@ Responde SOLO el JSON.`;
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await sesionValida(req))) {
+    return NextResponse.json({ ok: false, error: "sin sesión" }, { status: 401 });
+  }
   let modo: Modo = "finanzas";
   let datos: Record<string, unknown> = {};
   let refs: Refs = { categorias: [] };

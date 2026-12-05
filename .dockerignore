@@ -1,0 +1,11 @@
+web
+data
+backups
+.git
+tests
+app-android
+.env*
+__pycache__
+*.pyc
+.pytest_cache
+.venv

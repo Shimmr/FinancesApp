@@ -2,14 +2,11 @@
 // según la urgencia:
 //  · INMEDIATO (el usuario espera escribiendo): meta y habito → z.ai, que solo
 //    recibe el NOMBRE escrito (sin valores).
-//  · NO INMEDIATO (proceso por lotes): categorias de un extracto → IA LOCAL
-//    (Ollama en tu servidor), porque son descripciones de movimientos y no salen
-//    de tu red.
+//  · categorias de un extracto → también z.ai (envía las descripciones de los movimientos).
 // Cascada: reglas → IA → manual. Falla en silencio con { ok: false }.
-// Variables: OLLAMA_URL (def. http://127.0.0.1:11434) y OLLAMA_MODEL (def. qwen3:8b).
 
 import { NextRequest, NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import { ZAI, sesionValida } from "@/lib/zai";
 import { parseJSONIA } from "@/lib/json-ia";
 
 export const runtime = "nodejs";
@@ -30,6 +27,9 @@ const entero = (v: unknown, lo: number, hi: number): number | null => {
 };
 
 export async function POST(req: NextRequest) {
+  if (!(await sesionValida(req))) {
+    return NextResponse.json({ ok: false, error: "sin sesión" }, { status: 401 });
+  }
   let body: Record<string, unknown>;
   try {
     body = await req.json();
@@ -63,34 +63,15 @@ export async function POST(req: NextRequest) {
 
   try {
     let contenido = "";
-    if (tipo === "categorias") {
-    const r = await fetch(`${process.env.OLLAMA_URL ?? "http://127.0.0.1:11434"}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(45_000),
-      body: JSON.stringify({
-        model: process.env.OLLAMA_MODEL ?? "qwen3:8b",
-        stream: false,
-        think: false,
-        format: "json",
-        keep_alive: 0, // libera la RAM al terminar (el servidor tiene 8 GB)
-        options: { temperature: 0.2 },
+    const zai = await ZAI.create();
+    const resp = await Promise.race([
+      zai.chat.completions.create({
         messages: [{ role: "system", content: SISTEMA[tipo] }, { role: "user", content: entrada }],
+        thinking: { type: "disabled" },
       }),
-    });
-    if (!r.ok) return NextResponse.json({ ok: false, error: "IA local no disponible" });
-    contenido = ((await r.json()) as { message?: { content?: string } }).message?.content ?? "";
-    } else {
-      const zai = await ZAI.create();
-      const resp = await Promise.race([
-        zai.chat.completions.create({
-          messages: [{ role: "system", content: SISTEMA[tipo] }, { role: "user", content: entrada }],
-          thinking: { type: "disabled" },
-        }),
-        new Promise<never>((_, no) => setTimeout(() => no(new Error("timeout")), 12000)),
-      ]);
-      contenido = resp.choices[0]?.message?.content ?? "";
-    }
+      new Promise<never>((_, no) => setTimeout(() => no(new Error("timeout")), tipo === "categorias" ? 30000 : 12000)),
+    ]);
+    contenido = resp.choices[0]?.message?.content ?? "";
     const j = parseJSONIA(contenido);
     if (!j) return NextResponse.json({ ok: false });
 

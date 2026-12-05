@@ -1,4 +1,4 @@
-// POST /api/burbuja — chat conversacional con la IA (z-ai-web-dev-sdk en
+// POST /api/burbuja — chat conversacional con la IA (la API de z.ai en
 // backend). La IA es el ASISTENTE COMPLETO de la app: finanzas y hábitos.
 // Tiene control total: registrar/editar/borrar movimientos, crear cuentas y
 // categorías, fijar presupuestos, crear metas de ahorro y abonarles,
@@ -7,7 +7,7 @@
 // app ejecuta de inmediato; el saneo valida todo antes de devolverlas.
 
 import { NextRequest, NextResponse } from "next/server";
-import ZAI from "z-ai-web-dev-sdk";
+import { ZAI, sesionValida } from "@/lib/zai";
 import { parseJSONIA } from "@/lib/json-ia";
 
 export const runtime = "nodejs";
@@ -520,6 +520,9 @@ Responde SOLO el JSON.`;
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await sesionValida(req))) {
+    return NextResponse.json({ ok: false, error: "sin sesión" }, { status: 401 });
+  }
   let mensajes: Array<{ rol: string; texto: string }> = [];
   let contexto: Record<string, unknown> = {};
   try {
