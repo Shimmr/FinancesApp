@@ -1,4 +1,4 @@
-// Tipos del prototipo interactivo de Finanzas (demo local, sin backend).
+// Tipos de la app de finanzas y hábitos.
 
 export type TipoCuenta = "efectivo" | "banco" | "tarjeta";
 export type TipoMovimiento = "ingreso" | "gasto" | "transferencia";

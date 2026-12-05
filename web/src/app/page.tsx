@@ -52,7 +52,7 @@ function Home() {
           <rect x="10.3" y="9" width="3.4" height="10" rx="1" fill="#22d3ee" opacity="0.8" />
           <rect x="16.1" y="5" width="3.4" height="14" rx="1" fill="#22d3ee" />
         </svg>
-        <p className="animate-pulse text-sm font-semibold">Cargando tu demo…</p>
+        <p className="animate-pulse text-sm font-semibold">Cargando…</p>
       </div>
     );
   }

@@ -1,19 +1,7 @@
-// Semilla de datos demo realistas, RELATIVOS A LA FECHA REAL DE HOY.
-// Determinista: PRNG mulberry32 con semilla fija (nada de Math.random en render).
+// Valores de base de una instalación nueva (categorías, hábitos, rutina) y el extracto de ejemplo de Importar.
 
-import { addDays, subDays } from "date-fns";
-import { isoHoy } from "./formato";
-import type {
-  Categoria,
-  Cuenta,
-  EstadoApp,
-  Habito,
-  HabitoLog,
-  Meta,
-  Movimiento,
-  Presupuesto,
-  Rutina,
-} from "./tipos";
+import { subDays } from "date-fns";
+import type { Categoria, EstadoApp, Habito, Rutina } from "./tipos";
 
 /** PRNG determinista (mulberry32). */
 export function mulberry32(semilla: number) {
@@ -35,36 +23,10 @@ export function hashMovimiento(fecha: string, descripcion: string, monto: number
   return `h${(h >>> 0).toString(36)}`;
 }
 
-let seq = 0;
-const nid = (prefijo: string) => `${prefijo}-${(seq++).toString(36)}`;
 
-function redondearA(n: number, paso: number) {
-  return Math.round(n / paso) * paso;
-}
 
-/** Fecha del día `dia` hace `meses`, retrocediendo si cae en el futuro. */
-function fechaDelDia(hoy: Date, meses: number, dia: number): Date {
-  const d = new Date(hoy.getFullYear(), hoy.getMonth() - meses, Math.min(dia, 28));
-  while (d.getTime() > hoy.getTime()) d.setMonth(d.getMonth() - 1);
-  return d;
-}
 
-const CUENTAS: Cuenta[] = [
-  { id: "efectivo", nombre: "Efectivo", tipo: "efectivo", saldoInicial: 0 },
-  { id: "nequi", nombre: "Nequi", tipo: "banco", saldoInicial: 0 },
-  { id: "daviplata", nombre: "Daviplata", tipo: "banco", saldoInicial: 0 },
-  { id: "banco", nombre: "Banco", tipo: "banco", saldoInicial: 0 },
-  { id: "tarjeta", nombre: "Tarjeta", tipo: "tarjeta", saldoInicial: 0 },
-];
 
-/** Saldos actuales objetivo de la demo. */
-const SALDO_OBJETIVO: Record<string, number> = {
-  efectivo: 320_000,
-  nequi: 1_850_000,
-  daviplata: 780_000,
-  banco: 1_873_900,
-  tarjeta: 0,
-};
 
 const CATEGORIAS: Categoria[] = [
   { id: "salario", nombre: "Salario", tipo: "ingreso", color: "#2e8b63" },
@@ -85,14 +47,6 @@ const CATEGORIAS: Categoria[] = [
   { id: "otros", nombre: "Otros gastos", tipo: "gasto", color: "#9aa39d" },
 ];
 
-const PRESUPUESTOS: Presupuesto[] = [
-  { categoriaId: "mercado", monto: 600_000 },
-  { categoriaId: "restaurantes", monto: 200_000 },
-  { categoriaId: "transporte", monto: 150_000 },
-  { categoriaId: "suscripciones", monto: 60_000 },
-  { categoriaId: "salud", monto: 150_000 },
-  { categoriaId: "entretenimiento", monto: 100_000 },
-];
 
 const HABITOS: Habito[] = [
   {
@@ -174,205 +128,21 @@ const RUTINA: Rutina = {
   nota: "Dominadas: test cuando tenga barra",
 };
 
-const DESCS_UBER = [
-  "Uber · a la oficina",
-  "Uber · del gimnasio",
-  "Bus alimentador",
-  "Metro",
-  "Uber · reunion centro",
-  "Bus · barrio",
-];
-
-const DESCS_DOMICILIO = [
-  "Rappi · almuerzo",
-  "Rappi · cena",
-  "Domicilio · arepa y café",
-  "Rappi · antojos",
-  "Domicilio · sushi",
-];
-
-const TIENDAS_MERCADO = ["Mercado Éxito", "Mercado Jumbo", "Mercado D1", "Mercado Carulla", "Mercado D1"];
-
-export function crearSemilla(): EstadoApp {
-  seq = 0;
-  const hoy = new Date();
-  const rng = mulberry32(20260204);
-  const movs: Movimiento[] = [];
-  const logs: HabitoLog[] = [];
-  const rutinaHecha: Record<string, string[]> = {};
-  const hoyISO = isoHoy(hoy);
-
-  const gasto = (d: Date, descripcion: string, monto: number, categoriaId: string, cuentaId: string, fuente: "manual" | "importado" = "manual") => {
-    movs.push({ id: nid("mov"), fecha: isoHoy(d), monto, tipo: "gasto", descripcion, cuentaId, categoriaId, fuente });
-  };
-  const ingreso = (d: Date, descripcion: string, monto: number, categoriaId: string, cuentaId: string) => {
-    movs.push({ id: nid("mov"), fecha: isoHoy(d), monto, tipo: "ingreso", descripcion, cuentaId, categoriaId, fuente: "manual" });
-  };
-  const transfer = (d: Date, descripcion: string, monto: number, de: string, a: string) => {
-    movs.push({ id: nid("mov"), fecha: isoHoy(d), monto, tipo: "transferencia", descripcion, cuentaId: de, destinoId: a, categoriaId: "transferencias", fuente: "manual" });
-  };
-
-  // ── Movimientos de los últimos 80 días ──
-  const DIAS = 80;
-  let idxTienda = 0;
-  let idxUber = 0;
-  let idxDomi = 0;
-
-  // Sueldo: día 5 de este mes y del anterior (siempre en el pasado).
-  for (const meses of [0, 1]) {
-    ingreso(fechaDelDia(hoy, meses, 5), "Salario · pago nómina", 2_850_000, "salario", "banco");
-  }
-
-  // Fijos mensuales de este mes y el anterior.
-  for (const meses of [0, 1]) {
-    gasto(fechaDelDia(hoy, meses, 3), "Spotify Premium", 16_900, "suscripciones", "nequi");
-    gasto(fechaDelDia(hoy, meses, 10), "Netflix", 26_900, "suscripciones", "daviplata");
-    gasto(fechaDelDia(hoy, meses, 2), "Gimnasio Smart Fit · mensualidad", 95_000, "salud", "nequi");
-    gasto(fechaDelDia(hoy, meses, 18), "EPM · energía y agua", 178_500, "servicios", "banco");
-    // Abono a la meta de ahorro.
-    const dAbono = fechaDelDia(hoy, meses, 12);
-    gasto(dAbono, "Abono meta · Portátil", 300_000, "ahorro", "banco");
-  }
-  // Abono extra reciente a la meta.
-  const dAbonoExtra = subDays(hoy, 6);
-  gasto(dAbonoExtra, "Abono meta · Portátil", 195_000, "ahorro", "banco");
-
-  // Pago de tarjeta de crédito (cubre la deuda: la tarjeta queda en 0).
-  transfer(subDays(hoy, 12), "Pago tarjeta de crédito", 640_000, "banco", "tarjeta");
-  transfer(subDays(hoy, 40), "Pago tarjeta de crédito", 640_000, "banco", "tarjeta");
-
-  // Retiros de cajero cada dos semanas.
-  for (let i = 9; i <= DIAS; i += 14) {
-    transfer(subDays(hoy, i), "Retiro cajero", 400_000, "banco", "efectivo");
-  }
-
-  // Compras puntuales.
-  gasto(subDays(hoy, 45), "Camisetas y medias", 89_000, "ropa", "nequi");
-  gasto(subDays(hoy, 20), "Cine · 2 boletas", 38_000, "entretenimiento", "efectivo");
-  gasto(subDays(hoy, 33), "Salida · helados y café", 27_500, "entretenimiento", "efectivo");
-  gasto(subDays(hoy, 8), "Farmatodo · ibuprofeno", 23_400, "salud", "efectivo");
-  gasto(subDays(hoy, 52), "Farmatodo · vitaminas", 41_800, "salud", "efectivo");
-  ingreso(subDays(hoy, 60), "Venta bici vieja", 350_000, "extra", "efectivo");
-
-  // Día a día: mercado semanal, domicilios y transporte.
-  for (let i = DIAS; i >= 1; i--) {
-    const d = subDays(hoy, i);
-    const dow = (d.getDay() + 6) % 7; // 0 = lunes
-    const entreSemana = dow <= 4;
-
-    // Mercado: una vez por semana.
-    if (i % 7 === 3) {
-      const monto = redondearA(140_000 + rng() * 55_000, 500);
-      const tienda = TIENDAS_MERCADO[idxTienda++ % TIENDAS_MERCADO.length];
-      const cuenta = rng() < 0.65 ? "nequi" : "daviplata";
-      gasto(d, tienda, monto, "mercado", cuenta);
-    }
-
-    // Domicilios: 2–3 por semana.
-    if (i % 7 === 1 || i % 7 === 4 || (i % 7 === 6 && rng() < 0.4)) {
-      const monto = redondearA(12_000 + rng() * 33_000, 100);
-      const desc = DESCS_DOMICILIO[idxDomi++ % DESCS_DOMICILIO.length];
-      const cuenta = rng() < 0.5 ? "efectivo" : "nequi";
-      gasto(d, desc, monto, "restaurantes", cuenta);
-    }
-
-    // Uber / bus: de lunes a viernes (con algún día sin salida).
-    if (entreSemana && rng() > 0.18) {
-      const esBus = rng() < 0.4;
-      const monto = esBus ? 2_500 : redondearA(6_000 + rng() * 17_500, 100);
-      const desc = DESCS_UBER[idxUber++ % DESCS_UBER.length];
-      const cuenta = !esBus && rng() < 0.3 ? "daviplata" : "efectivo";
-      gasto(d, desc, monto, "transporte", cuenta);
-    }
-  }
-
-  // ── Saldos iniciales para que el saldo ACTUAL sea el objetivo ──
-  const neto: Record<string, number> = {};
-  for (const c of CUENTAS) neto[c.id] = 0;
-  for (const m of movs) {
-    if (m.tipo === "ingreso") neto[m.cuentaId] += m.monto;
-    else if (m.tipo === "gasto") neto[m.cuentaId] -= m.monto;
-    else {
-      neto[m.cuentaId] -= m.monto;
-      if (m.destinoId) neto[m.destinoId] += m.monto;
-    }
-  }
-  const cuentas: Cuenta[] = CUENTAS.map((c) => ({
-    ...c,
-    saldoInicial: SALDO_OBJETIVO[c.id] - (neto[c.id] ?? 0),
-  }));
-
-  // ── Meta de ahorro: Portátil ──
-  const meta: Meta = {
-    id: "meta-portatil",
-    nombre: "Portátil",
-    objetivo: 1_800_000,
-    fechaLimite: isoHoy(addDays(hoy, 120)),
-    anim: 2,
-    abonos: [
-      { id: "ab1", fecha: isoHoy(fechaDelDia(hoy, 2, 12)), monto: 300_000, nota: "Recorte de suscripciones" },
-      { id: "ab2", fecha: isoHoy(fechaDelDia(hoy, 1, 12)), monto: 300_000 },
-      { id: "ab3", fecha: isoHoy(dAbonoExtra), monto: 195_000, nota: "Bono de proyecto" },
-    ],
-  };
-
-  // ── Logs de hábitos (últimos 35 días) ──
-  const log = (habitoId: string, d: Date, valor: number) => {
-    logs.push({ habitoId, fecha: isoHoy(d), valor });
-  };
-  for (let i = 35; i >= 1; i--) {
-    const d = subDays(hoy, i);
-    const dow = (d.getDay() + 6) % 7;
-    // Entrenar (L-X-V): ~80 % de los días programados, últimos días cumplidos.
-    if (HABITOS[0].dias[dow] && (rng() < 0.8 || i <= 6)) log("entrenar", d, 1);
-    // Dormir: ~85 %.
-    if (rng() < 0.85 || i <= 2) log("dormir", d, 1);
-    // Merienda (días de entreno): ~75 %.
-    if (HABITOS[2].dias[dow] && (rng() < 0.75 || i <= 3)) log("merienda", d, 1);
-    // Leer: racha de 12 días (i <= 12), antes ~70 %.
-    if (i <= 12 || rng() < 0.7) log("leer", d, redondearA(20 + rng() * 15, 5));
-    // Estudiar (L-V): ~65 %.
-    if (HABITOS[5].dias[dow] && rng() < 0.65) log("estudiar", d, redondearA(45 + rng() * 20, 5));
-    // Pesar (domingos): ~90 %.
-    if (dow === 6 && rng() < 0.9) log("pesar", d, 1);
-  }
-
-  // ── HOY: estado de la tarde ──
-  const dowHoy = (hoy.getDay() + 6) % 7;
-  if (HABITOS[0].dias[dowHoy]) {
-    log("entrenar", hoy, 1);
-    rutinaHecha[hoyISO] = RUTINA.bloques.map((b) => b.id);
-  }
-  log("dormir", hoy, 1);
-  if (HABITOS[2].dias[dowHoy]) log("merienda", hoy, 1);
-  log("leer", hoy, 10); // 10/20 min: en curso
-  // Estudiar: pendiente hoy (sin log). Pesar: solo si hoy es domingo.
-
-  const notasDiarias: Record<string, string> = {
-    [isoHoy(subDays(hoy, 1))]: "Merienda con proteína cumplida. Mañana toca sesión de pierna.",
-    [isoHoy(subDays(hoy, 5))]: "Medio kilo más en la báscula, pero el entreno no se negocia.",
-    [isoHoy(subDays(hoy, 12))]: "Doce días seguidos leyendo: el hábito ya se siente automático.",
-  };
-
-  // Último domingo 9 p. m.: última ejecución del «resumen semanal».
-  const domingo = new Date(hoy);
-  domingo.setDate(domingo.getDate() - ((domingo.getDay() + 7 - 0) % 7 || 7));
-  domingo.setHours(21, 0, 0, 0);
-
+/** Estado de una instalación nueva: sin cuentas ni movimientos, con las categorías y los hábitos de base. */
+export function crearInicio(): EstadoApp {
   return {
-    cuentas,
+    cuentas: [],
     categorias: CATEGORIAS,
-    movimientos: movs,
-    presupuestos: PRESUPUESTOS,
-    metas: [meta],
+    movimientos: [],
+    presupuestos: [],
+    metas: [],
     habitos: HABITOS,
-    habitosLogs: logs,
+    habitosLogs: [],
     rutina: RUTINA,
-    rutinaHecha,
-    notasDiarias,
+    rutinaHecha: {},
+    notasDiarias: {},
     ajustes: { temaId: "oceano" },
-    ultimaIA: domingo.toISOString(),
-    consejosIA: 6,
+    consejosIA: 0,
   };
 }
 

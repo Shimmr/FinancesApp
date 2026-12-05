@@ -17,7 +17,7 @@ import type {
   VistaPresupuestos,
 } from "@/lib/tipos";
 import { ANIMACIONES_DEFECTO, GRAFICAS_DEFECTO } from "@/lib/tipos";
-import { crearSemilla, hashMovimiento } from "@/lib/semilla";
+import { crearInicio, hashMovimiento } from "@/lib/semilla";
 import { normalizarClave } from "@/lib/categorias";
 import { limpiarDescripcion } from "@/lib/parseo";
 
@@ -85,7 +85,6 @@ interface Acciones {
   /** Diseño de la sección Ahorro. */
   fijarVistaAhorro(vista: VistaAhorro): void;
   // Datos e IA
-  reiniciarDemo(): void;
   borrarTodo(): void;
   registrarEjecucionIA(): void;
   /** Olvida las descripciones→categoría aprendidas. */
@@ -106,7 +105,7 @@ function aprenderCategoria(s: EstadoApp, descripcion: string, categoriaId?: stri
 export const useApp = create<EstadoApp & Acciones>()(
   persist(
     (set, get) => ({
-      ...crearSemilla(),
+      ...crearInicio(),
 
       // ── Movimientos ──
       agregarMovimiento(datos) {
@@ -315,10 +314,6 @@ export const useApp = create<EstadoApp & Acciones>()(
       },
 
       // ── Datos e IA ──
-      reiniciarDemo() {
-        // La semilla no trae memoria de categorías ni stats de IA: se limpian aparte.
-        set({ ...crearSemilla(), memoriaCategorias: {} });
-      },
       borrarTodo() {
         set({
           cuentas: [],

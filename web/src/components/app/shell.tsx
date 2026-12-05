@@ -73,12 +73,6 @@ export function Shell({
           <Logo />
           <div className="flex items-center gap-2">
             <span className="fuente-titulo text-xl font-bold tracking-tight text-[var(--f-tinta)]">Finanzas</span>
-            <span
-              className="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider"
-              style={{ background: "var(--f-acento)", color: "#05141c" }}
-            >
-              Demo
-            </span>
           </div>
 
           {/* Navegación desktop */}
@@ -113,7 +107,7 @@ export function Shell({
 
           <span
             className="ml-auto hidden items-center gap-1.5 rounded-full border border-[color:var(--f-borde)] px-3 py-1.5 text-xs font-semibold text-[var(--f-tinta2)] sm:inline-flex md:ml-0"
-            title="Usuario demo"
+            title="Tu cuenta"
           >
             <UserRound className="h-3.5 w-3.5" aria-hidden />
             Propietario
@@ -124,7 +118,7 @@ export function Shell({
       <main className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 pb-36 pt-6 md:pb-12">{children}</main>
 
       <footer className="relative z-10 mt-auto border-t border-[color:var(--f-borde)] px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom)+5rem)] pt-3 text-center text-xs text-[var(--f-tinta2)] md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-        Demo local · tus datos viven en este navegador
+        Tus datos se guardan en tu servidor
       </footer>
 
       {/* Barra inferior móvil */}

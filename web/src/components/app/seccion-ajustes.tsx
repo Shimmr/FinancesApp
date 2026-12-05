@@ -586,57 +586,12 @@ function Categorias() {
 // ── Datos ───────────────────────────────────────────────────────────
 
 function Datos() {
-  const reiniciarDemo = useApp((s) => s.reiniciarDemo);
   const borrarTodo = useApp((s) => s.borrarTodo);
   const { toast } = useToast();
-  const [confReiniciar, setConfReiniciar] = useState(false);
   const [confBorrar, setConfBorrar] = useState(false);
 
   return (
     <div className="flex flex-col gap-3">
-      <GlassCard className="flex flex-col gap-3">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full" style={{ background: "var(--f-fondo-embed)", color: "var(--f-acento)" }}>
-            <RefreshCw className="h-5 w-5" aria-hidden />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold text-[var(--f-tinta)]">Reiniciar demo</p>
-            <p className="text-xs text-[var(--f-tinta2)]">Vuelve a los datos de ejemplo: cuentas, movimientos, metas y hábitos.</p>
-          </div>
-        </div>
-        {!confReiniciar ? (
-          <button
-            type="button"
-            onClick={() => setConfReiniciar(true)}
-            className="min-h-11 self-start rounded-full border border-[color:var(--f-borde)] px-5 text-sm font-bold text-[var(--f-tinta)]"
-          >
-            Reiniciar demo
-          </button>
-        ) : (
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                reiniciarDemo();
-                setConfReiniciar(false);
-                toast({ title: "Demo reiniciada", description: "Datos de ejemplo restaurados con la fecha de hoy." });
-              }}
-              className="min-h-11 rounded-full px-5 text-sm font-bold text-[#05141c]"
-              style={{ background: "var(--f-acento)" }}
-            >
-              Sí, reiniciar
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfReiniciar(false)}
-              className="min-h-11 rounded-full border border-[color:var(--f-borde)] px-5 text-sm font-bold text-[var(--f-tinta2)]"
-            >
-              No
-            </button>
-          </div>
-        )}
-      </GlassCard>
-
       <GlassCard className="flex flex-col gap-3">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-full" style={{ background: "color-mix(in srgb, var(--f-gasto) 12%, transparent)", color: "var(--f-gasto)" }}>
@@ -662,7 +617,7 @@ function Datos() {
               onClick={() => {
                 borrarTodo();
                 setConfBorrar(false);
-                toast({ title: "Todo borrado", description: "Empieza de cero o reinicia la demo cuando quieras." });
+                toast({ title: "Todo borrado", description: "La app quedó vacía: empieza creando una cuenta." });
               }}
               className="min-h-11 rounded-full px-5 text-sm font-bold text-[color:var(--f-gasto)]"
               style={{ background: "color-mix(in srgb, var(--f-gasto) 20%, transparent)" }}
