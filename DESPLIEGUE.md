@@ -5,7 +5,7 @@ Solo la interfaz se publica, en `127.0.0.1:3000`.
 
 1. **Copiar el proyecto**: `mkdir -p ~/docker && git clone nummus-mix.bundle ~/docker/nummus && cd ~/docker/nummus`
 2. **Configurar**: `cp .env.example .env` y rellena `ZAI_API_KEY` (la clave de z.ai). `id -u` y `id -g` deben coincidir con `FINANZAS_UID` y `FINANZAS_GID`.
-3. **Arrancar**: `docker compose up -d --build` (la primera vez tarda unos minutos).
+3. **Arrancar**: `mkdir -p data && docker compose up -d --build` (la primera vez tarda unos minutos). Crea `data` tú antes: si lo crea Docker, queda como propiedad de root y la API no puede escribir en él (error «unable to open database file»; se arregla con `sudo chown 1000:1000 data`).
 4. **HTTPS por Tailscale** (el 443 es de Nextcloud, por eso el 8443):
    `sudo tailscale serve --bg --https=8443 http://127.0.0.1:3000` y `tailscale serve status` para ver la dirección.
    Esa dirección debe estar en `FINANZAS_ALLOWED_ORIGINS` (sin barra final); si la cambias, `docker compose up -d`.
