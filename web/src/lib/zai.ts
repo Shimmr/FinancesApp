@@ -24,7 +24,10 @@ const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function llamar(p: Peticion): Promise<Respuesta> {
   const clave = process.env.ZAI_API_KEY;
-  if (!clave) throw new Error("falta ZAI_API_KEY");
+  if (!clave) {
+    console.error("[z.ai] falta ZAI_API_KEY en el contenedor web");
+    throw new Error("falta ZAI_API_KEY");
+  }
   // Las rutas mandan el prompt del sistema como «assistant» (costumbre del SDK anterior): aquí es «system».
   const messages = p.messages.map((m, i) => (i === 0 && m.role === "assistant" ? { ...m, role: "system" as const } : m));
   const cuerpo = JSON.stringify({
@@ -47,6 +50,8 @@ async function llamar(p: Peticion): Promise<Respuesta> {
       await pausa(1500);
       continue;
     }
+    // Queda en los logs del contenedor (docker compose logs web), sin la clave.
+    console.error(`[z.ai] respuesta ${r.status}: ${(await r.text()).slice(0, 300)}`);
     throw new Error(`z.ai ${r.status}`);
   }
 }
