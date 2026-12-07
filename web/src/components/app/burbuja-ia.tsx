@@ -27,6 +27,7 @@ import { detectarCategoria } from "@/lib/categorias";
 import { fmtCOP, isoHoy } from "@/lib/formato";
 import { cn } from "@/lib/utils";
 import type { BloqueRutina, Categoria, Cuenta, Habito, Meta, Movimiento, TabApp } from "@/lib/tipos";
+import { cuentasElegibles } from "@/lib/prestamos";
 
 type NivelProgresion = 0 | 1 | 2;
 type TipoMovimiento = "ingreso" | "gasto" | "transferencia";
@@ -166,7 +167,7 @@ export function BurbujaIA() {
   function buscarCuenta(ref: string): Cuenta | undefined {
     const n = norm(ref);
     if (!n) return undefined;
-    const activas = useApp.getState().cuentas.filter((c) => !c.archivada);
+    const activas = cuentasElegibles(useApp.getState().cuentas);
     return (
       activas.find((c) => c.id === ref || norm(c.nombre) === n) ??
       activas.find((c) => {
@@ -271,8 +272,7 @@ export function BurbujaIA() {
         balance: t.balance,
         patrimonio: patrimonio(cuentas, movimientos),
       },
-      cuentas: cuentas
-        .filter((c) => !c.archivada)
+      cuentas: cuentasElegibles(cuentas)
         .map((c) => ({ id: c.id, nombre: c.nombre, tipo: c.tipo, saldo: saldoCuenta(c, movimientos) })),
       categorias: categorias.map((c) => ({ id: c.id, nombre: c.nombre, tipo: c.tipo })),
       presupuestos: presupuestos
@@ -377,7 +377,7 @@ export function BurbujaIA() {
       if (tipo === "transferencia") {
         destinoId =
           (typeof m.destino === "string" ? buscarCuenta(m.destino)?.id : undefined) ??
-          useApp.getState().cuentas.find((c) => !c.archivada && c.id !== cuenta.id)?.id;
+          cuentasElegibles(useApp.getState().cuentas).find((c) => c.id !== cuenta.id)?.id;
         if (!destinoId) return null;
       }
 

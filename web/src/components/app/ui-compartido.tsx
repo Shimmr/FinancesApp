@@ -4,41 +4,7 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import {
-  ArrowLeftRight,
-  Banknote,
-  BookOpen,
-  Brain,
-  CarTaxiFront,
-  CircleDashed,
-  Clapperboard,
-  Code2,
-  CreditCard,
-  Dumbbell,
-  Droplets,
-  Egg,
-  Footprints,
-  GraduationCap,
-  HandCoins,
-  HeartPulse,
-  Home,
-  Landmark,
-  Languages,
-  Lightbulb,
-  Moon,
-  Music,
-  PiggyBank,
-  Repeat,
-  Scale,
-  Settings2,
-  ShoppingCart,
-  Shirt,
-  Sun,
-  Tv,
-  UtensilsCrossed,
-  Wallet,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowLeftRight, Banknote, BookOpen, Brain, CarTaxiFront, CircleDashed, Clapperboard, Code2, CreditCard, Dumbbell, Droplets, Egg, Footprints, GraduationCap, HandCoins, HeartPulse, Home, Landmark, Languages, Lightbulb, Moon, Music, PiggyBank, Repeat, Scale, Settings2, ShoppingCart, Shirt, Sun, Tv, UtensilsCrossed, Wallet, type LucideIcon, Percent, Handshake } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
@@ -194,6 +160,7 @@ export function IconoHabito({ nombre, className, style }: { nombre: string; clas
 
 const ICONOS_CATEGORIA: Record<string, LucideIcon> = {
   salario: Wallet,
+  intereses: Percent,
   extra: HandCoins,
   transferencias: ArrowLeftRight,
   vivienda: Home,
@@ -218,7 +185,7 @@ export function IconoCategoria({ categoria, className }: { categoria?: Categoria
 }
 
 export function IconoCuenta({ cuenta, className }: { cuenta?: Cuenta; className?: string }) {
-  const Icono = cuenta?.tipo === "efectivo" ? Banknote : cuenta?.tipo === "tarjeta" ? CreditCard : Landmark;
+  const Icono = cuenta?.tipo === "efectivo" ? Banknote : cuenta?.tipo === "tarjeta" ? CreditCard : cuenta?.tipo === "prestamos" ? Handshake : Landmark;
   return <Icono className={className} aria-hidden />;
 }
 

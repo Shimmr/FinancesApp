@@ -13,6 +13,7 @@ import { etiquetaDia, fmtCOP, isoHoy, tiempoRelativo } from "@/lib/formato";
 import { Chip, ChipLapso, CirculoIconoCategoria, GlassCard, TituloSeccion, Vacio, claseMonto } from "./ui-compartido";
 import { useLapsoUI } from "./lapso-ui";
 import { cn } from "@/lib/utils";
+import { cuentasElegibles } from "@/lib/prestamos";
 
 const TIPOS_FILTRO: Array<{ id: TipoMovimiento | "todos"; nombre: string }> = [
   { id: "todos", nombre: "Todos" },
@@ -35,7 +36,7 @@ export function SeccionMovimientos() {
   const [categoriaId, setCategoriaId] = useState<string | "todas">("todas");
   const [catsAbiertas, setCatsAbiertas] = useState(false);
 
-  const activas = cuentas.filter((c) => !c.archivada);
+  const activas = cuentasElegibles(cuentas);
 
   const filtrados = useMemo(() => {
     const desde = isoHoy(inicioLapso(lapso));

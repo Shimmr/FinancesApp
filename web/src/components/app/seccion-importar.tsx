@@ -13,6 +13,7 @@ import { fechaCorta, fmtCOP } from "@/lib/formato";
 import { api, ApiError } from "@/lib/nummus";
 import { Chip, GlassCard, TituloSeccion, Vacio } from "./ui-compartido";
 import { cn } from "@/lib/utils";
+import { cuentasElegibles } from "@/lib/prestamos";
 
 /** Convención de la pantalla: monto positivo = gasto, negativo = ingreso. */
 interface FilaCruda {
@@ -57,7 +58,7 @@ export function SeccionImportar() {
   const [pideClave, setPideClave] = useState(false);
   const [cargando, setCargando] = useState(false);
 
-  const activas = useMemo(() => cuentas.filter((c) => !c.archivada), [cuentas]);
+  const activas = useMemo(() => cuentasElegibles(cuentas), [cuentas]);
   const catsGasto = useMemo(() => categorias.filter((c) => c.tipo !== "ingreso"), [categorias]);
 
   function construirFilas(rows: Lectura["rows"], invertido: boolean): FilaCruda[] {

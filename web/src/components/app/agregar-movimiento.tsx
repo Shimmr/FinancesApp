@@ -19,6 +19,7 @@ import { categoriasMasUsadas, saldoCuenta } from "@/lib/calculos";
 import type { Cuenta, Movimiento, TipoMovimiento } from "@/lib/tipos";
 import { cn } from "@/lib/utils";
 import { BotonAcento, Chip, IconoCategoria, IconoCuenta } from "./ui-compartido";
+import { cuentasElegibles } from "@/lib/prestamos";
 
 const CHIPS_MONTO = [1_000, 5_000, 10_000, 50_000, 100_000];
 
@@ -76,7 +77,7 @@ function ContenidoForma() {
   const borrarMovimiento = useApp((s) => s.borrarMovimiento);
   const repetirMovimiento = useApp((s) => s.repetirMovimiento);
 
-  const activas = cuentas.filter((c) => !c.archivada);
+  const activas = cuentasElegibles(cuentas);
   const editando = editarId ? movimientos.find((m) => m.id === editarId) : undefined;
 
   // El sheet monta de cero en cada apertura: aquí nace el estado del formulario.
@@ -305,6 +306,24 @@ function ContenidoForma() {
     for (const c of activas) mapa.set(c.id, saldoCuenta(c, movimientos));
     return mapa;
   }, [activas, movimientos]);
+
+  if (editando?.prestamoId) {
+    return (
+      <>
+        <SheetHeader className="pb-0 text-left">
+          <SheetTitle className="fuente-titulo text-lg font-bold">Movimiento de un préstamo</SheetTitle>
+          <SheetDescription className="text-xs text-[var(--f-tinta2)]">
+            «{editando.descripcion}» se creó desde Préstamos. Para cambiarlo o borrarlo hazlo allí, así las cuentas siguen cuadrando.
+          </SheetDescription>
+        </SheetHeader>
+        <div className="px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          <BotonAcento type="button" onClick={cerrarSheet} className="w-full text-base">
+            Entendido
+          </BotonAcento>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>

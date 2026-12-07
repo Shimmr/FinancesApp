@@ -12,9 +12,9 @@ import { api, ApiError } from "@/lib/nummus";
 import { canon, fusionar, type Cuerpo } from "@/lib/fusion";
 
 const DOCS = {
-  finanzas: ["cuentas", "categorias", "movimientos", "presupuestos", "metas", "memoriaCategorias"],
+  finanzas: ["cuentas", "categorias", "movimientos", "presupuestos", "metas", "prestamos", "abonosPrestamo", "memoriaCategorias"],
   habitos: ["habitos", "habitosLogs", "rutina", "rutinaHecha", "notasDiarias"],
-  ajustes: ["ajustes"],
+  ajustes: ["ajustes", "ultimaIA", "consejosIA"],
 } as const;
 type Doc = keyof typeof DOCS;
 const NOMBRES = Object.keys(DOCS) as Doc[];

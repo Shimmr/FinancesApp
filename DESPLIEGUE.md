@@ -13,7 +13,10 @@ Solo la interfaz se publica, en `127.0.0.1:3000`.
 5. **Abrir la app** y crear tu usuario (la primera vez lo pide).
 6. **Copias**: Nummus guarda copias automáticas en `data/backups/`. `./backup.sh` hace una a mano.
 
-Actualizar: `git pull` (o clonar el bundle nuevo) y `docker compose up -d --build`.
+Actualizar (tus datos están en `data/` y no se tocan): copia el bundle nuevo al servidor y, dentro de `~/docker/nummus`, ejecuta
+`git pull ~/nummus-mix.bundle main` y `docker compose up -d --build`.
+
+Instalar como app (Android o Windows): abre la dirección https en Chrome o Edge. En el teléfono, menú ⋮ → «Instalar app»; en Windows, el icono de instalar en la barra de direcciones. También hay un botón en Ajustes → Servidor e IA. Una vez instalada abre desde su icono, a pantalla completa, y arranca aunque el servidor esté apagado (con los últimos datos). Si cambia la versión, la app instalada se actualiza sola al abrirla con conexión.
 Ver errores: `docker compose logs -f`. Estado: `docker compose ps`.
 Si la IA falla, la app sigue con reglas locales; la causa suele estar en `docker compose logs web`.
 

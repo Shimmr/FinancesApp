@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
+import { RegistrarSW } from "@/components/app/registrar-sw";
 
 const baloo = localFont({
   variable: "--font-baloo",
@@ -83,12 +84,16 @@ const poppins = localFont({
 
 export const metadata: Metadata = {
   title: "Finanzas",
-  description: "Tu app de finanzas y hábitos: prototipo interactivo.",
+  description: "Tu app de finanzas y hábitos.",
   keywords: ["finanzas", "hábitos", "presupuestos", "ahorro"],
   icons: {
-    icon: "/icon.svg",
-    apple: "/icon.svg",
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: "/apple-touch-icon.png",
   },
+  appleWebApp: { capable: true, title: "Finanzas", statusBarStyle: "black-translucent" },
   openGraph: {
     title: "Finanzas",
     description: "Finanzas + hábitos, todo en un solo lugar.",
@@ -117,6 +122,7 @@ export default function RootLayout({
       <body className="antialiased">
         {children}
         <Toaster />
+        <RegistrarSW />
       </body>
     </html>
   );

@@ -1,12 +1,13 @@
-// Contexto que se le da a la IA de la nube (z.ai): nombres, totales y la
+// Contexto del asesor para la IA de la nube (z.ai): nombres, totales y la
 // VERDAD de los hábitos (qué días están marcados y con cuánto) para que la IA
-// nunca afirme un check que no existe. Nunca movimientos individuales,
-// descripciones sueltas ni saldos por cuenta.
+// nunca afirme un check que no existe. Sin movimientos individuales ni saldos por
+// cuenta (el chat de la burbuja sí envía los últimos movimientos: ver burbuja-ia.tsx).
 // Los «conceptos» (microgastos agrupados por nombre) solo se añaden cuando la
 // pregunta lo pide: varios microgastos pueden ser uno muy grande.
 
 import { estadoMeta, estadoPresupuestos, movsDesde, patrimonio, totales } from "./calculos";
 import type { Categoria, Cuenta, Habito, HabitoLog, Meta, Movimiento, Presupuesto, Rutina } from "./tipos";
+import { cuentasElegibles } from "@/lib/prestamos";
 
 export interface ContextoIA {
   hoy: string;
@@ -95,7 +96,7 @@ export function construirContexto(
     hoy: hoyStr,
     diaSemanaHoy: DIAS_NOMBRE[hoy.getDay()],
     ayer: ISO(hace(1)),
-    cuentas: e.cuentas.filter((c) => !c.archivada).map((c) => ({ id: c.id, nombre: c.nombre })),
+    cuentas: cuentasElegibles(e.cuentas).map((c) => ({ id: c.id, nombre: c.nombre })),
     categorias: e.categorias.map((c) => ({ id: c.id, nombre: c.nombre, tipo: c.tipo })),
     metas: e.metas.map((m) => {
       const s = estadoMeta(m);

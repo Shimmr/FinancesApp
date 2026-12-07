@@ -6,6 +6,8 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { almacenServidor } from "@/lib/almacen-servidor";
 import type {
+  AbonoPrestamo,
+  Prestamo,
   AjustesAnimaciones,
   AjustesGraficas,
   AnimMeta,
@@ -18,12 +20,40 @@ import type {
 } from "@/lib/tipos";
 import { ANIMACIONES_DEFECTO, GRAFICAS_DEFECTO } from "@/lib/tipos";
 import { crearInicio, hashMovimiento } from "@/lib/semilla";
+import {
+  CATEGORIA_INTERESES_ID,
+  CUENTA_PRESTAMOS_ID,
+  cuentasElegibles,
+  estadoPrestamo,
+  movimientoDePrestamo,
+  movimientosDeAbono,
+  redondear,
+  validarAbono,
+} from "@/lib/prestamos";
 import { normalizarClave } from "@/lib/categorias";
 import { limpiarDescripcion } from "@/lib/parseo";
 
 function fechaISOHoy(): string {
   const hoy = new Date();
   return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, "0")}-${String(hoy.getDate()).padStart(2, "0")}`;
+}
+
+export interface DatosPrestamoNuevo {
+  persona: string;
+  capital: number;
+  fecha: string;
+  cuentaId: string;
+  interes?: number;
+  limite?: string;
+  nota?: string;
+}
+
+export interface DatosAbono {
+  fecha: string;
+  capital: number;
+  interes: number;
+  cuentaId: string;
+  nota?: string;
 }
 
 export interface DatosMovimientoNuevo {
@@ -63,6 +93,12 @@ interface Acciones {
   agregarAbono(metaId: string, monto: number, nota?: string): void;
   crearMeta(meta: { nombre: string; objetivo: number; fechaLimite?: string; anim: AnimMeta }): void;
   borrarMeta(metaId: string): void;
+  // Préstamos
+  crearPrestamo(datos: DatosPrestamoNuevo): string | null;
+  registrarAbonoPrestamo(prestamoId: string, datos: DatosAbono): { ok: true } | { ok: false; error: string };
+  actualizarPrestamo(id: string, cambios: { persona?: string; interes?: number | null; limite?: string | null; nota?: string | null }): void;
+  borrarPrestamo(id: string): void;
+  borrarAbonoPrestamo(id: string): void;
   // Hábitos
   alternarHabito(habitoId: string): void;
   fijarValorHabito(habitoId: string, valor: number): void;
@@ -102,6 +138,20 @@ function aprenderCategoria(s: EstadoApp, descripcion: string, categoriaId?: stri
   return { memoriaCategorias: { ...(s.memoriaCategorias ?? {}), [clave]: categoriaId } };
 }
 
+/** Crea la cuenta interna «Préstamos por cobrar» la primera vez que se presta. */
+function conCuentaPrestamos(cuentas: EstadoApp["cuentas"]): EstadoApp["cuentas"] {
+  if (cuentas.some((c) => c.id === CUENTA_PRESTAMOS_ID)) return cuentas;
+  return [...cuentas, { id: CUENTA_PRESTAMOS_ID, nombre: "Préstamos por cobrar", tipo: "prestamos", saldoInicial: 0 }];
+}
+
+function conCategoriaIntereses(categorias: EstadoApp["categorias"]): EstadoApp["categorias"] {
+  if (categorias.some((c) => c.id === CATEGORIA_INTERESES_ID)) return categorias;
+  return [...categorias, { id: CATEGORIA_INTERESES_ID, nombre: "Intereses cobrados", tipo: "ingreso", color: "#2e8b63" }];
+}
+
+/** Un movimiento que nació de un préstamo solo se cambia desde la pestaña Préstamos. */
+const esDePrestamo = (s: EstadoApp, id: string) => Boolean(s.movimientos.find((m) => m.id === id)?.prestamoId);
+
 export const useApp = create<EstadoApp & Acciones>()(
   persist(
     (set, get) => ({
@@ -115,15 +165,18 @@ export const useApp = create<EstadoApp & Acciones>()(
         return id;
       },
       actualizarMovimiento(id, cambios) {
+        if (esDePrestamo(get(), id)) return;
         set((s) => ({
           movimientos: s.movimientos.map((m) => (m.id === id ? { ...m, ...cambios } : m)),
           ...aprenderCategoria(s, cambios.descripcion ?? s.movimientos.find((m) => m.id === id)?.descripcion ?? "", cambios.categoriaId),
         }));
       },
       borrarMovimiento(id) {
+        if (esDePrestamo(get(), id)) return;
         set((s) => ({ movimientos: s.movimientos.filter((m) => m.id !== id) }));
       },
       repetirMovimiento(id) {
+        if (esDePrestamo(get(), id)) return null;
         const m = get().movimientos.find((x) => x.id === id);
         if (!m) return null;
         const fecha = fechaISOHoy();
@@ -223,6 +276,105 @@ export const useApp = create<EstadoApp & Acciones>()(
       },
 
       // ── Hábitos ──
+      // ── Préstamos ──
+      crearPrestamo(datos) {
+        const persona = datos.persona.trim();
+        const capital = redondear(datos.capital);
+        if (!persona || !(capital > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(datos.fecha)) return null;
+        if (!cuentasElegibles(get().cuentas).some((c) => c.id === datos.cuentaId)) return null;
+        const id = nuevoId("pre");
+        const interes = datos.interes && datos.interes > 0 ? redondear(datos.interes) : undefined;
+        const prestamo: Prestamo = {
+          id,
+          persona,
+          fecha: datos.fecha,
+          capital,
+          cuentaId: datos.cuentaId,
+          ...(interes ? { interes } : {}),
+          ...(datos.limite ? { limite: datos.limite } : {}),
+          ...(datos.nota?.trim() ? { nota: datos.nota.trim() } : {}),
+        };
+        set((s) => ({
+          cuentas: conCuentaPrestamos(s.cuentas),
+          prestamos: [...s.prestamos, prestamo],
+          movimientos: [...s.movimientos, movimientoDePrestamo(prestamo, nuevoId("mov"))],
+        }));
+        return id;
+      },
+      registrarAbonoPrestamo(prestamoId, datos) {
+        const s = get();
+        const p = s.prestamos.find((x) => x.id === prestamoId);
+        if (!p) return { ok: false, error: "No encontré ese préstamo." };
+        const capital = redondear(datos.capital);
+        const interes = redondear(datos.interes);
+        const error = validarAbono(estadoPrestamo(p, s.abonosPrestamo), capital, interes);
+        if (error) return { ok: false, error };
+        if (!cuentasElegibles(s.cuentas).some((c) => c.id === datos.cuentaId)) return { ok: false, error: "Elige la cuenta donde entró el dinero." };
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(datos.fecha)) return { ok: false, error: "La fecha no es válida." };
+        const abono: AbonoPrestamo = {
+          id: nuevoId("abo"),
+          prestamoId,
+          fecha: datos.fecha,
+          capital,
+          interes,
+          cuentaId: datos.cuentaId,
+          ...(datos.nota?.trim() ? { nota: datos.nota.trim() } : {}),
+        };
+        const movs = movimientosDeAbono(p, abono, { capital: nuevoId("mov"), interes: nuevoId("mov") });
+        set((st) => ({
+          abonosPrestamo: [...st.abonosPrestamo, abono],
+          movimientos: [...st.movimientos, ...movs],
+          categorias: interes > 0 ? conCategoriaIntereses(st.categorias) : st.categorias,
+        }));
+        return { ok: true };
+      },
+      actualizarPrestamo(id, cambios) {
+        set((s) => {
+          const actual = s.prestamos.find((p) => p.id === id);
+          if (!actual) return {};
+          const siguiente: Prestamo = { ...actual };
+          if (cambios.persona !== undefined && cambios.persona.trim()) siguiente.persona = cambios.persona.trim();
+          if (cambios.interes !== undefined) {
+            if (cambios.interes && cambios.interes > 0) siguiente.interes = redondear(cambios.interes);
+            else delete siguiente.interes;
+          }
+          if (cambios.limite !== undefined) {
+            if (cambios.limite) siguiente.limite = cambios.limite;
+            else delete siguiente.limite;
+          }
+          if (cambios.nota !== undefined) {
+            if (cambios.nota?.trim()) siguiente.nota = cambios.nota.trim();
+            else delete siguiente.nota;
+          }
+          const cambioNombre = siguiente.persona !== actual.persona;
+          return {
+            prestamos: s.prestamos.map((p) => (p.id === id ? siguiente : p)),
+            movimientos: cambioNombre
+              ? s.movimientos.map((m) =>
+                  m.prestamoId !== id
+                    ? m
+                    : {
+                        ...m,
+                        descripcion: m.tipo === "ingreso" ? `Interés de ${siguiente.persona}` : m.abonoId ? `Cobro de ${siguiente.persona}` : `Préstamo a ${siguiente.persona}`,
+                      }
+                )
+              : s.movimientos,
+          };
+        });
+      },
+      borrarPrestamo(id) {
+        set((s) => ({
+          prestamos: s.prestamos.filter((p) => p.id !== id),
+          abonosPrestamo: s.abonosPrestamo.filter((a) => a.prestamoId !== id),
+          movimientos: s.movimientos.filter((m) => m.prestamoId !== id),
+        }));
+      },
+      borrarAbonoPrestamo(id) {
+        set((s) => ({
+          abonosPrestamo: s.abonosPrestamo.filter((a) => a.id !== id),
+          movimientos: s.movimientos.filter((m) => m.abonoId !== id),
+        }));
+      },
       alternarHabito(habitoId) {
         const fecha = fechaISOHoy();
         set((s) => {
@@ -321,6 +473,8 @@ export const useApp = create<EstadoApp & Acciones>()(
           movimientos: [],
           presupuestos: [],
           metas: [],
+          prestamos: [],
+          abonosPrestamo: [],
           habitos: [],
           habitosLogs: [],
           rutina: { dias: [true, false, true, false, true, false, false], hora: "18:30", bloques: [], nota: "" },
@@ -374,6 +528,8 @@ export const useApp = create<EstadoApp & Acciones>()(
           movimientos: s.movimientos,
           presupuestos: s.presupuestos,
           metas: s.metas,
+          prestamos: s.prestamos,
+          abonosPrestamo: s.abonosPrestamo,
           habitos: s.habitos,
           habitosLogs: s.habitosLogs,
           rutina: s.rutina,

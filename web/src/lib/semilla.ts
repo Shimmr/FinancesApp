@@ -136,6 +136,8 @@ export function crearInicio(): EstadoApp {
     movimientos: [],
     presupuestos: [],
     metas: [],
+    prestamos: [],
+    abonosPrestamo: [],
     habitos: HABITOS,
     habitosLogs: [],
     rutina: RUTINA,

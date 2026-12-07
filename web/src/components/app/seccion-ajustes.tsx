@@ -28,6 +28,7 @@ import { entradaSemanal, saldoCuenta } from "@/lib/calculos";
 import { resumenSemanal } from "@/lib/reglas";
 import type { ConstructorTema, TipoCategoria, TipoCuenta } from "@/lib/tipos";
 import { fmtCOP } from "@/lib/formato";
+import { InstalarApp } from "./instalar-app";
 import { Chip, GlassCard, IconoCuenta, TituloSeccion, useTokens } from "./ui-compartido";
 import { cn } from "@/lib/utils";
 
@@ -250,7 +251,7 @@ function Apariencia() {
 
 // ── Cuentas ─────────────────────────────────────────────────────────
 
-const ATAJOS_CUENTA: Array<{ nombre: string; tipo: TipoCuenta; icono: typeof Banknote }> = [
+const ATAJOS_CUENTA: Array<{ nombre: string; tipo: Exclude<TipoCuenta, "prestamos">; icono: typeof Banknote }> = [
   { nombre: "Efectivo", tipo: "efectivo", icono: Banknote },
   { nombre: "Nequi", tipo: "banco", icono: Landmark },
   { nombre: "Daviplata", tipo: "banco", icono: Landmark },
@@ -265,7 +266,7 @@ function Cuentas() {
   const archivarCuenta = useApp((s) => s.archivarCuenta);
   const { toast } = useToast();
 
-  const [atajo, setAtajo] = useState<{ nombre: string; tipo: TipoCuenta } | null>(null);
+  const [atajo, setAtajo] = useState<{ nombre: string; tipo: Exclude<TipoCuenta, "prestamos"> } | null>(null);
   const [saldoTxt, setSaldoTxt] = useState("");
   const [editando, setEditando] = useState<string | null>(null);
   const [nombreEd, setNombreEd] = useState("");
@@ -337,8 +338,8 @@ function Cuentas() {
       </GlassCard>
 
       <GlassCard className="flex flex-col gap-1">
-        {cuentas.length === 0 && <p className="py-4 text-center text-sm text-[var(--f-tinta2)]">Sin cuentas. Crea la primera arriba.</p>}
-        {cuentas.map((c) => {
+        {cuentas.filter((c) => c.tipo !== "prestamos").length === 0 && <p className="py-4 text-center text-sm text-[var(--f-tinta2)]">Sin cuentas. Crea la primera arriba.</p>}
+        {cuentas.filter((c) => c.tipo !== "prestamos").map((c) => {
           const saldo = saldos.get(c.id) ?? 0;
           const enEdicion = editando === c.id;
           return (
@@ -654,6 +655,7 @@ function ServidorIA() {
 
   return (
     <div className="flex flex-col gap-4">
+      <InstalarApp />
       <GlassCard className="flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <span className="flex h-10 w-10 items-center justify-center rounded-full" style={{ background: "var(--f-fondo-embed)", color: "var(--f-acento)" }}>
@@ -667,7 +669,7 @@ function ServidorIA() {
           <DatoEstado titulo="Salud del respaldo" valor="Buena · reglas activas" />
         </div>
         <p className="text-xs text-[var(--f-tinta2)]">
-          El resumen corre solo cada domingo a las 9 p. m. y usa la primera opción disponible de la cadena.
+          El resumen se genera cuando lo pides (botón «Analizar mis finanzas»); no corre solo. Usa la primera opción disponible de la cadena.
         </p>
       </GlassCard>
 
@@ -692,7 +694,7 @@ function ServidorIA() {
         </div>
         <p className="flex items-center gap-2 text-xs text-[var(--f-tinta2)]">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[color:var(--f-acento)]" aria-hidden />
-          Privacidad: la IA solo recibe totales, nunca descripciones de tus movimientos.
+          Privacidad: el asesor recibe totales y hábitos. El chat también recibe tus cuentas con saldo y tus últimos movimientos con su descripción, y al clasificar un extracto se envían sus descripciones. Todo va a z.ai.
         </p>
       </GlassCard>
 
@@ -728,7 +730,7 @@ function ServidorIA() {
         {texto ? (
           <p aria-live="polite" className="text-sm leading-relaxed text-[var(--f-tinta2)]">{texto}</p>
         ) : (
-          <p className="text-sm text-[var(--f-tinta2)]">Genera el mismo texto que el domingo 9 p. m., con las reglas locales.</p>
+          <p className="text-sm text-[var(--f-tinta2)]">Genera el resumen ahora, con las reglas locales.</p>
         )}
       </GlassCard>
     </div>

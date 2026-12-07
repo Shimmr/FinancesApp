@@ -13,6 +13,8 @@ const CLAVE_LISTA: Record<string, (r: Registro) => string> = {
   categorias: (r) => String(r.id),
   movimientos: (r) => String(r.id),
   metas: (r) => String(r.id),
+  prestamos: (r) => String(r.id),
+  abonosPrestamo: (r) => String(r.id),
   habitos: (r) => String(r.id),
   presupuestos: (r) => String(r.categoriaId),
   habitosLogs: (r) => `${r.habitoId}|${r.fecha}`,

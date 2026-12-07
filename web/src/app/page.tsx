@@ -15,6 +15,7 @@ import { SeccionMovimientos } from "@/components/app/seccion-movimientos";
 import { SeccionImportar } from "@/components/app/seccion-importar";
 import { SeccionPresupuestos } from "@/components/app/seccion-presupuestos";
 import { SeccionAhorro } from "@/components/app/seccion-ahorro";
+import { SeccionPrestamos } from "@/components/app/seccion-prestamos";
 import { SeccionHabitos } from "@/components/app/seccion-habitos";
 import { SeccionAjustes } from "@/components/app/seccion-ajustes";
 import { useUI } from "@/store/ui";
@@ -73,6 +74,7 @@ function Home() {
             {tab === "importar" && <SeccionImportar />}
             {tab === "presupuestos" && <SeccionPresupuestos />}
             {tab === "ahorro" && <SeccionAhorro />}
+            {tab === "prestamos" && <SeccionPrestamos />}
             {tab === "habitos" && <SeccionHabitos />}
             {tab === "ajustes" && <SeccionAjustes />}
           </motion.div>

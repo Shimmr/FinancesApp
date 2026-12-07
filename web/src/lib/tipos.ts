@@ -1,6 +1,7 @@
 // Tipos de la app de finanzas y hábitos.
 
-export type TipoCuenta = "efectivo" | "banco" | "tarjeta";
+/** «prestamos» es la cuenta interna donde queda lo prestado: no se elige ni se edita a mano. */
+export type TipoCuenta = "efectivo" | "banco" | "tarjeta" | "prestamos";
 export type TipoMovimiento = "ingreso" | "gasto" | "transferencia";
 export type TipoCategoria = "ingreso" | "gasto" | "transferencia";
 export type TipoHabito = "siono" | "cantidad" | "veces";
@@ -35,6 +36,38 @@ export interface Movimiento {
   categoriaId?: string;
   fuente: FuenteMovimiento;
   hash?: string;
+  /** Si nació de un préstamo o de un abono, se gestiona desde la pestaña Préstamos. */
+  prestamoId?: string;
+  abonoId?: string;
+}
+
+/** Dinero prestado a una persona. Sale de `cuentaId` hacia la cuenta interna «Préstamos por cobrar». */
+export interface Prestamo {
+  id: string;
+  persona: string;
+  /** 'YYYY-MM-DD' */
+  fecha: string;
+  /** Siempre > 0. */
+  capital: number;
+  /** Cuenta de la que salió el dinero. */
+  cuentaId: string;
+  /** Interés total pactado (opcional). Solo cuenta como ingreso cuando se cobra. */
+  interes?: number;
+  /** Fecha límite de pago (opcional). */
+  limite?: string;
+  nota?: string;
+}
+
+/** Un pago recibido: una parte reduce el capital y otra es interés. */
+export interface AbonoPrestamo {
+  id: string;
+  prestamoId: string;
+  fecha: string;
+  capital: number;
+  interes: number;
+  /** Cuenta donde entró el dinero. */
+  cuentaId: string;
+  nota?: string;
 }
 
 export interface Presupuesto {
@@ -221,6 +254,8 @@ export interface EstadoApp {
   movimientos: Movimiento[];
   presupuestos: Presupuesto[];
   metas: Meta[];
+  prestamos: Prestamo[];
+  abonosPrestamo: AbonoPrestamo[];
   habitos: Habito[];
   habitosLogs: HabitoLog[];
   rutina: Rutina;
@@ -258,5 +293,6 @@ export type TabApp =
   | "importar"
   | "presupuestos"
   | "ahorro"
+  | "prestamos"
   | "habitos"
   | "ajustes";
