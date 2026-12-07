@@ -9,6 +9,11 @@ import type { ConstructorTema, TabApp } from "@/lib/tipos";
 interface EstadoUI {
   tab: TabApp;
   setTab: (t: TabApp) => void;
+  /** Cuenta por la que se filtra Movimientos («todas» = sin filtro). */
+  filtroCuenta: string;
+  setFiltroCuenta: (id: string) => void;
+  /** Va a Movimientos mostrando solo esa cuenta. */
+  verCuenta: (id: string) => void;
   sheetAbierto: boolean;
   editarId: string | null;
   /** Vista previa en vivo del constructor de tema (null = sin vista previa). */
@@ -27,7 +32,11 @@ interface EstadoUI {
 
 export const useUI = create<EstadoUI>()((set) => ({
   tab: "resumen",
-  setTab: (tab) => set({ tab }),
+  // Al salir de Movimientos se quita el filtro por cuenta para no dejarlo puesto sin que se note.
+  setTab: (tab) => set((s) => ({ tab, filtroCuenta: tab === "movimientos" ? s.filtroCuenta : "todas" })),
+  filtroCuenta: "todas",
+  setFiltroCuenta: (filtroCuenta) => set({ filtroCuenta }),
+  verCuenta: (id) => set({ filtroCuenta: id, tab: "movimientos" }),
   sheetAbierto: false,
   editarId: null,
   vistaConstructor: null,

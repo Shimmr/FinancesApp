@@ -32,13 +32,20 @@ import {
   saldoCuenta,
   totales,
 } from "@/lib/calculos";
-import { LAPSOS, GRAFICAS_DEFECTO, type TabApp } from "@/lib/tipos";
+import { LAPSOS, GRAFICAS_DEFECTO, type TabApp, type TipoCuenta } from "@/lib/tipos";
 import { fmtCOP, fmtCOPCompacto, fmtMiles, fechaLarga, isoHoy, saludo, tiempoRelativo } from "@/lib/formato";
-import { Barra, ChipLapso, CirculoIconoCategoria, GlassCard, TituloSeccion, Anillo, claseMonto } from "./ui-compartido";
+import { Barra, ChipLapso, CirculoIconoCategoria, GlassCard, IconoCuenta, TituloSeccion, Anillo, claseMonto } from "./ui-compartido";
 import { CalorGastos, GraficaCalorSemanas, GraficaDiaSemana, GraficaSerie, OPCIONES_CALOR, OPCIONES_DIA, OPCIONES_PRESU_MINI, OPCIONES_SERIE, SelectorEstilo } from "./graficos";
 import { AsesorIA } from "./asesor-ia";
 import { useLapsoUI } from "./lapso-ui";
 import { cn } from "@/lib/utils";
+
+const ETIQUETA_TIPO_CUENTA: Record<TipoCuenta, string> = {
+  efectivo: "Efectivo",
+  banco: "Banco",
+  tarjeta: "Tarjeta",
+  prestamos: "Lo que te deben",
+};
 
 export function SeccionResumen({ onIrA }: { onIrA: (t: TabApp) => void }) {
   const cuentas = useApp((s) => s.cuentas);
@@ -51,6 +58,8 @@ export function SeccionResumen({ onIrA }: { onIrA: (t: TabApp) => void }) {
   const fijarEstiloGrafica = useApp((s) => s.fijarEstiloGrafica);
   const descartarBienvenida = useApp((s) => s.descartarBienvenida);
   const abrirEdicion = useUI((s) => s.abrirEdicion);
+  const verCuenta = useUI((s) => s.verCuenta);
+  const setTab = useUI((s) => s.setTab);
 
   const lapsoEstado = useLapsoUI();
   const lap = lapsoEstado.lapso;
@@ -135,7 +144,7 @@ export function SeccionResumen({ onIrA }: { onIrA: (t: TabApp) => void }) {
           titulo="Patrimonio"
           valor={fmtCOP(datos.pat)}
           icono={<Coins className="h-5 w-5" aria-hidden />}
-          sub={`${saldosPorCuenta.length} cuentas · ${saldosPorCuenta.map((x) => x.c.nombre).slice(0, 2).join(" · ")}…`}
+          sub={`${saldosPorCuenta.filter((x) => x.c.tipo !== "prestamos").length} cuentas · ${saldosPorCuenta.filter((x) => x.c.tipo !== "prestamos").map((x) => x.c.nombre).slice(0, 2).join(" · ")}…`}
           acento
         />
         <TarjetaStat
@@ -159,20 +168,58 @@ export function SeccionResumen({ onIrA }: { onIrA: (t: TabApp) => void }) {
         />
       </div>
 
-      {/* Saldos por cuenta */}
-      <div className="flex flex-wrap gap-2">
-        {saldosPorCuenta.map(({ c, saldo }) => (
-          <span
-            key={c.id}
-            className="cifras inline-flex items-center gap-2 rounded-full border border-[color:var(--f-borde)] px-3 py-1.5 text-xs font-semibold text-[var(--f-tinta2)]"
-            title={`Saldo de ${c.nombre}`}
-          >
-            <span className="h-2 w-2 rounded-full" style={{ background: "var(--f-acento)" }} aria-hidden />
-            {c.nombre}
-            <span className="text-[var(--f-tinta)]">{fmtCOPCompacto(saldo)}</span>
-          </span>
-        ))}
-      </div>
+      {/* Mis cuentas: saldo de cada una; al tocarla se ven sus movimientos */}
+      <GlassCard className="flex flex-col gap-3">
+        <TituloSeccion
+          derecha={
+            saldosPorCuenta.length > 0 ? (
+              <span className="cifras text-sm font-bold text-[var(--f-tinta)]">{fmtCOP(saldosPorCuenta.reduce((a, x) => a + x.saldo, 0))}</span>
+            ) : undefined
+          }
+        >
+          Mis cuentas
+        </TituloSeccion>
+        {saldosPorCuenta.length === 0 ? (
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-sm text-[var(--f-tinta2)]">Aún no tienes cuentas. Crea la primera para empezar a registrar movimientos.</p>
+            <button
+              type="button"
+              onClick={() => setTab("ajustes")}
+              className="min-h-11 rounded-full border border-[color:var(--f-borde)] px-4 text-sm font-semibold text-[var(--f-tinta)] hover:border-[color:var(--f-acento)]"
+            >
+              Ir a Ajustes → Cuentas
+            </button>
+          </div>
+        ) : (
+          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {saldosPorCuenta.map(({ c, saldo }) => {
+              const deudas = c.tipo === "prestamos";
+              return (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    onClick={() => (deudas ? setTab("prestamos") : verCuenta(c.id))}
+                    title={deudas ? "Ver los préstamos" : `Ver los movimientos de ${c.nombre}`}
+                    className="flex min-h-14 w-full items-center gap-3 rounded-[calc(var(--f-radio)*0.75)] border border-[color:var(--f-borde)] px-3 py-2 text-left transition-colors hover:border-[color:var(--f-acento)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--f-acento)]"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full" style={{ background: "var(--f-fondo-embed)", color: "var(--f-acento)" }}>
+                      <IconoCuenta cuenta={c} className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold text-[var(--f-tinta)]">{c.nombre}</span>
+                      <span className="block text-[11px] text-[var(--f-tinta2)]">{ETIQUETA_TIPO_CUENTA[c.tipo]}</span>
+                    </span>
+                    <span className="cifras text-sm font-bold" style={{ color: saldo < 0 ? "var(--f-gasto)" : "var(--f-tinta)" }}>
+                      {fmtCOP(saldo)}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-[var(--f-tinta2)]" aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </GlassCard>
 
       {/* Asesor IA: consejos con acciones de 1 toque */}
       <AsesorIA modo="finanzas" />
