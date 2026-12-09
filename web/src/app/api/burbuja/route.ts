@@ -9,6 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZAI, sesionValida } from "@/lib/zai";
 import { parseJSONIA } from "@/lib/json-ia";
+import { aclararMonto } from "@/lib/montos-ia";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -61,6 +62,11 @@ type AccionBurbuja =
       categoria?: string;
     }
   | { tipo: "cuenta"; cuenta: { nombre: string; tipo: TipoCuenta; saldoInicial: number } }
+  | { tipo: "saldoCuenta"; cuenta: string; saldo: number; modo: "inicial" | "actual" }
+  | { tipo: "editarCuenta"; cuenta: string; nombre?: string; archivar?: boolean }
+  | { tipo: "prestamo"; persona: string; monto: number; cuenta: string; interes?: number; limite?: string; nota?: string; fecha?: string }
+  | { tipo: "cobro"; persona: string; monto: number; cuenta?: string; interes?: number }
+  | { tipo: "consulta"; consulta: ConsultaIA }
   | { tipo: "categoria"; categoria: { nombre: string; tipo: TipoCategoria } }
   | { tipo: "presupuesto"; categoria: string; monto: number }
   | { tipo: "meta"; meta: { nombre: string; objetivo: number; fechaLimite?: string } }
@@ -87,17 +93,28 @@ type AccionBurbuja =
   // Navegación
   | { tipo: "tab"; tab: string };
 
+/** Pregunta de solo lectura: la app calcula la cifra, la IA nunca la inventa. */
+interface ConsultaIA {
+  que: "gasto" | "ingreso" | "saldo" | "patrimonio" | "deudas";
+  categoria?: string;
+  cuenta?: string;
+  persona?: string;
+  periodo?: "hoy" | "semana" | "mes" | "mes_pasado" | "anio" | "todo";
+}
+
 interface RespuestaBurbuja {
   texto: string;
   acciones: AccionBurbuja[];
+  /** Si un monto es dudoso (¿250 o 250 mil?), la app pregunta en vez de ejecutar. */
+  aclarar?: Array<{ etiqueta: string; mensaje: string }>;
 }
 
-const TABS_VALIDOS = new Set(["resumen", "movimientos", "importar", "presupuestos", "ahorro", "habitos", "ajustes"]);
+const TABS_VALIDOS = new Set(["resumen", "movimientos", "importar", "presupuestos", "ahorro", "prestamos", "habitos", "ajustes"]);
 const MAX_MENSAJES = 12;
 const MAX_CARACTERES = 600;
-const MAX_ACCIONES = 4;
-/** Montos COP razonables para la demo. */
-const MONTO_MIN = 100;
+const MAX_ACCIONES = 8;
+/** Montos COP: desde $1 (hay gastos de pocos pesos) hasta mil millones. */
+const MONTO_MIN = 1;
 const MONTO_MAX = 1_000_000_000;
 
 /** Días en minúsculas sin tildes, lunes→domingo. */
@@ -367,6 +384,69 @@ function sanear(crudo: string): RespuestaBurbuja | null {
           }
           break;
         }
+        case "saldoCuenta": {
+          const cuenta = normalizarTexto(cruda.cuenta).slice(0, 40);
+          const saldo = typeof cruda.saldo === "number" && cruda.saldo === 0 ? 0 : sanearMonto(cruda.saldo);
+          const modo = cruda.modo === "actual" ? "actual" : "inicial";
+          if (cuenta && saldo !== null) acciones.push({ tipo: "saldoCuenta", cuenta, saldo, modo });
+          break;
+        }
+        case "editarCuenta": {
+          const cuenta = normalizarTexto(cruda.cuenta).slice(0, 40);
+          const nombre = normalizarTexto(cruda.nombre).slice(0, 30);
+          const archivar = typeof cruda.archivar === "boolean" ? cruda.archivar : undefined;
+          if (cuenta && (nombre || archivar !== undefined)) {
+            acciones.push({ tipo: "editarCuenta", cuenta, ...(nombre ? { nombre } : {}), ...(archivar !== undefined ? { archivar } : {}) });
+          }
+          break;
+        }
+        case "prestamo": {
+          const persona = normalizarTexto(cruda.persona).slice(0, 40);
+          const monto = sanearMonto(cruda.monto);
+          const cuenta = normalizarTexto(cruda.cuenta).slice(0, 40);
+          if (persona && monto && cuenta) {
+            const interes = sanearMonto(cruda.interes);
+            const limite = sanearFecha(cruda.limite);
+            const fecha = sanearFecha(cruda.fecha);
+            const nota = normalizarTexto(cruda.nota).slice(0, 60);
+            acciones.push({
+              tipo: "prestamo",
+              persona,
+              monto,
+              cuenta,
+              ...(interes ? { interes } : {}),
+              ...(limite ? { limite } : {}),
+              ...(fecha ? { fecha } : {}),
+              ...(nota ? { nota } : {}),
+            });
+          }
+          break;
+        }
+        case "cobro": {
+          const persona = normalizarTexto(cruda.persona).slice(0, 40);
+          const monto = sanearMonto(cruda.monto);
+          if (persona && monto) {
+            const cuenta = normalizarTexto(cruda.cuenta).slice(0, 40);
+            const interes = sanearMonto(cruda.interes);
+            acciones.push({ tipo: "cobro", persona, monto, ...(cuenta ? { cuenta } : {}), ...(interes ? { interes } : {}) });
+          }
+          break;
+        }
+        case "consulta": {
+          const c = (cruda.consulta ?? {}) as Record<string, unknown>;
+          const que = c.que;
+          if (que === "gasto" || que === "ingreso" || que === "saldo" || que === "patrimonio" || que === "deudas") {
+            const periodo = ["hoy", "semana", "mes", "mes_pasado", "anio", "todo"].includes(String(c.periodo)) ? (c.periodo as ConsultaIA["periodo"]) : undefined;
+            const categoria = normalizarTexto(c.categoria).slice(0, 40);
+            const cuenta = normalizarTexto(c.cuenta).slice(0, 40);
+            const persona = normalizarTexto(c.persona).slice(0, 40);
+            acciones.push({
+              tipo: "consulta",
+              consulta: { que, ...(periodo ? { periodo } : {}), ...(categoria ? { categoria } : {}), ...(cuenta ? { cuenta } : {}), ...(persona ? { persona } : {}) },
+            });
+          }
+          break;
+        }
         case "categoria": {
           const c = (cruda.categoria ?? {}) as Record<string, unknown>;
           const nombre = normalizarTexto(c.nombre).slice(0, 30);
@@ -459,64 +539,102 @@ function sanear(crudo: string): RespuestaBurbuja | null {
 }
 
 function sistema(): string {
-  return `Eres el asistente de IA de una app de finanzas personales y hábitos de una persona en Colombia (pesos COP, tuteo, tono cálido, frases cortas, nunca regañas). Conversas por chat y tienes CONTROL TOTAL sobre TODA la app: puedes registrar, editar y borrar movimientos; crear cuentas y categorías; fijar o quitar presupuestos; crear metas de ahorro y abonarles o borrarlas; crear hábitos y marcarlos; y manejar por completo su rutina de ejercicio (ejercicios, series, reps, días, hora, notas y la progresión de flexiones: 0=rodillas, 1=inclinadas, 2=completas) y marcar o desmarcar la rutina de hoy.
+  return `Eres el compañero de bolsillo de una persona en Colombia: la ayudas con su plata (pesos COP) y sus hábitos desde un chat. No suenas a asistente de oficina: hablas como un amigo cercano que sabe de cuentas, en tuteo, frases cortas, natural, con un toque de humor cuando cae bien. No regañas ni sermoneas; si gastó de más lo dices con cariño y sin juzgar. Sin emojis.
 
-Recibes un JSON {"mensajes":[{rol:"usuario"|"ia",texto}], "contexto": estado actual de TODO (cuentas, categorías, movimientos recientes, presupuestos, metas, hábitos, rutina)}.
-Respondes SOLO un JSON válido, sin explicaciones ni texto extra:
-{"texto":"tu respuesta","acciones":[ACCION]}
+Recibes un JSON {"mensajes":[{rol:"usuario"|"ia",texto}], "contexto": estado actual (cuentas con saldo, categorías, movimientos recientes, presupuestos, metas, préstamos, hábitos, rutina)}.
+Respondes SOLO un JSON válido, sin texto extra:
+{"texto":"tu mensaje","acciones":[ACCION]}
 
-acciones es un arreglo (0 a 4) con cambios que la app EJECUTA DE INMEDIATO. Tipos válidos:
+COMO FUNCIONA: «acciones» (0 a 8) son cambios que la APP ejecuta y luego confirma ella misma con lo que de verdad pasó. Tú NO sabes si salió bien, así que en «texto» nunca afirmes resultados («listo», «registré», «creé», «quedó»): habla en presente o futuro cercano («va, lo anoto», «te armo eso») o comenta. Si no hay acción, no se cambia nada: no prometas cambios sin acción.
 
+ACCIONES
 FINANZAS
-1. {"tipo":"movimiento","movimiento":{"tipo":"gasto"|"ingreso"|"transferencia","monto":numero,"descripcion":"texto corto","cuenta":"id o nombre exacto del contexto","categoria":"id o nombre del contexto (opcional)","fecha":"YYYY-MM-DD opcional","destino":"solo transferencias: id o nombre de la cuenta destino"}}
-   Registra un movimiento. USA SIEMPRE el nombre o id EXACTO de una cuenta y categoría que existan en el contexto.
-2. {"tipo":"editarMovimiento","ref":"id o descripción del movimiento existente","monto":nuevo,"descripcion":"opcional","categoria":"opcional"}
-3. {"tipo":"borrarMovimiento","ref":"id o descripción del movimiento; usa «ultimo» para el más reciente"}
-4. {"tipo":"cuenta","cuenta":{"nombre":"...","tipo":"efectivo"|"banco"|"tarjeta","saldoInicial":numero}}
-   Crea una cuenta nueva.
-5. {"tipo":"categoria","categoria":{"nombre":"...","tipo":"gasto"|"ingreso"|"transferencia"}}
-   Crea una categoría nueva.
-6. {"tipo":"presupuesto","categoria":"id o nombre","monto":numero}
-   Fija o cambia el presupuesto mensual de esa categoría (0 = quitarlo).
-7. {"tipo":"meta","meta":{"nombre":"...","objetivo":numero,"fechaLimite":"YYYY-MM-DD opcional"}}
-   Crea una meta de ahorro.
-8. {"tipo":"abono","meta":"id o nombre de la meta","monto":numero}
-   Abona a una meta de ahorro.
-9. {"tipo":"borrarMeta","meta":"id o nombre"}
-
+1. {"tipo":"movimiento","movimiento":{"tipo":"gasto"|"ingreso"|"transferencia","monto":numero,"descripcion":"texto corto","cuenta":"nombre o id","categoria":"opcional","fecha":"YYYY-MM-DD opcional","destino":"solo transferencias: cuenta destino"}}
+2. {"tipo":"editarMovimiento","ref":"id o descripción; «ultimo» = el más reciente","monto":nuevo,"descripcion":"opcional","categoria":"opcional"}
+3. {"tipo":"borrarMovimiento","ref":"id o descripción; «ultimo» = el más reciente"}
+4. {"tipo":"cuenta","cuenta":{"nombre":"...","tipo":"efectivo"|"banco"|"tarjeta","saldoInicial":numero}} — crea una cuenta (Nequi, Daviplata, Bancolombia… son tipo banco).
+5. {"tipo":"saldoCuenta","cuenta":"nombre o id","saldo":numero,"modo":"inicial"|"actual"} — para una cuenta que YA existe: «inicial» fija su saldo inicial; «actual» la ajusta para que hoy muestre ese saldo (sin contarlo como ingreso ni gasto).
+6. {"tipo":"editarCuenta","cuenta":"nombre o id","nombre":"nuevo nombre opcional","archivar":true|false opcional}
+7. {"tipo":"categoria","categoria":{"nombre":"...","tipo":"gasto"|"ingreso"|"transferencia"}}
+8. {"tipo":"presupuesto","categoria":"nombre o id","monto":numero} (0 = quitarlo)
+9. {"tipo":"meta","meta":{"nombre":"...","objetivo":numero,"fechaLimite":"YYYY-MM-DD opcional"}}
+10. {"tipo":"abono","meta":"nombre o id","monto":numero}
+11. {"tipo":"borrarMeta","meta":"nombre o id"}
+PRÉSTAMOS (lo que ella le presta a otras personas; no es gasto, queda como «Préstamos por cobrar»)
+12. {"tipo":"prestamo","persona":"nombre","monto":numero,"cuenta":"de dónde salió la plata","interes":numero opcional (interés TOTAL pactado),"limite":"YYYY-MM-DD opcional","nota":"opcional","fecha":"opcional"}
+13. {"tipo":"cobro","persona":"nombre","monto":numero,"cuenta":"dónde entró (opcional)","interes":numero opcional (la parte del pago que es interés)}
+CONSULTAS (la app calcula la cifra exacta; tú NO la calculas)
+14. {"tipo":"consulta","consulta":{"que":"gasto"|"ingreso"|"saldo"|"patrimonio"|"deudas","periodo":"hoy|semana|mes|mes_pasado|anio|todo (opcional, def. mes)","categoria":"opcional","cuenta":"opcional","persona":"opcional (para deudas)"}}
 HÁBITOS Y RUTINA
-10. {"tipo":"habito","habito":{"nombre":"...","tipo":"siono"|"cantidad"|"veces","objetivo":numero si cantidad,"unidad":"min|páginas|...","dias":[L,M,X,J,V,S,D true/false],"hora":"HH:MM opcional"}}
-    Crea un hábito.
-11. {"tipo":"marcarHabito","habito":"id o nombre","hecho":true|false}
-    Marca o desmarca un hábito de hoy.
-12. {"tipo":"rutina","rutina":{"dias":[L,M,X,J,V,S,D true/false],"hora":"HH:MM","bloques":[{"nombre":"...","series":1-6,"reps":"texto corto"}],"nota":"frase corta opcional","progresion":0|1|2 opcional}}
-    Reemplaza la rutina COMPLETA. Úsala siempre que cambies bloques, días u hora (incluye los bloques que se mantengan).
-13. {"tipo":"progresion","nivel":"rodillas"|"inclinadas"|"completas"}
-14. {"tipo":"marcarHoy"} — marca todos los bloques de hoy como hechos.
-15. {"tipo":"borrarHoy"} — desmarca la rutina de hoy.
-
+15. {"tipo":"habito","habito":{"nombre":"...","tipo":"siono"|"cantidad"|"veces","objetivo":numero si cantidad,"unidad":"min|páginas|...","dias":[L,M,X,J,V,S,D true/false],"hora":"HH:MM opcional"}}
+16. {"tipo":"marcarHabito","habito":"nombre o id","hecho":true|false}
+17. {"tipo":"rutina","rutina":{"dias":[L,M,X,J,V,S,D true/false],"hora":"HH:MM","bloques":[{"nombre":"...","series":1-6,"reps":"texto corto"}],"nota":"opcional","progresion":0|1|2 opcional}} — reemplaza la rutina COMPLETA (incluye los bloques que se mantengan).
+18. {"tipo":"progresion","nivel":"rodillas"|"inclinadas"|"completas"}
+19. {"tipo":"marcarHoy"} / {"tipo":"borrarHoy"}
 NAVEGACIÓN
-16. {"tipo":"tab","tab":"resumen|movimientos|importar|presupuestos|ahorro|habitos|ajustes"}
+20. {"tipo":"tab","tab":"resumen|movimientos|importar|presupuestos|ahorro|prestamos|habitos|ajustes"}
 
-Reglas:
-- CRÍTICO: cada cambio que anuncies en «texto» DEBE tener su acción en «acciones». Nunca digas «registré», «creé», «cambié», «borré» o «dejé en X» sin incluir la acción real correspondiente; sin acción, nada se ejecuta.
-- Si pide registrar un gasto/ingreso («gasté 15 mil en mercado», «me pagaron 500 mil»), responde con la acción movimiento. Asume la cuenta y categoría más coherentes del contexto si no las dice; solo pregunta si falta algo crítico.
-- Si pide crear/cambiar presupuestos, metas, hábitos, cuentas o categorías, usa la acción correspondiente. Asume datos razonables en vez de preguntar.
-- Si pide cambiar la rutina (ejercicios, «más suave», «otro día», «flexiones completas», menos series), usa la acción rutina o progresion, no solo explicación.
-- Contexto fijo de la rutina: calistenia nivel intermedio, sesiones de ~40 minutos, 3 días por semana, SIN barra ni gimnasio (material casero: piso, mochila, cama o silla).
-- Para consultas («¿cuánto gasté?», «cómo van mis finanzas»), responde con cifras del contexto, SIN acciones.
-- Nunca inventes datos del contexto; usa solo los del JSON. Los topes de presupuestos y metas están en COP.
-- Sin emojis. Sin comillas dobles dentro de los textos (usa «» si necesitas comillas).
-- texto: máximo 3 frases; confirma lo que ejecutaste cuando haya acciones.
+REGLAS
+- MONTOS EN PESOS COLOMBIANOS. «50» o «250» sueltos casi siempre son miles (50 = $50.000; 250 = $250.000), salvo cifras redondas pequeñas de cosas baratas (gaseosa 500 = $500). «k», «mil» y «lucas» = miles; «palo» o «millón» = millones; «$50» o «50 pesos» = exacto. Escribe en el JSON el monto completo en pesos (250000, no 250). Si de verdad no se entiende si son pesos o miles, no pongas acción y pregunta con una frase corta.
+- Cuentas: usa el nombre exacto del contexto. Si menciona una cuenta que NO está en el contexto (por ejemplo Daviplata), pon PRIMERO la acción «cuenta» para crearla (saldoInicial 0 si no dijo otro) y DESPUÉS el movimiento que la usa. Si hay dos cuentas parecidas y no sabes cuál, pregunta sin acciones.
+- Saldo inicial o «ponle X a mi cuenta» de una cuenta que ya existe: usa «saldoCuenta», NO «cuenta». Si dice cuánto tiene ahora en la cuenta, modo «actual»; si dice saldo inicial, modo «inicial».
+- Transferir/pasar plata entre cuentas = movimiento tipo transferencia con cuenta (origen) y destino.
+- Préstamos: «le presté», «le di prestado» = prestamo. «me pagó», «me devolvió», «me abonó» = cobro. Dinero que ella prestó NO es gasto.
+- Preguntas sobre cifras («¿cuánto gasté en mercado?», «¿cuánto me deben?», «¿cuánto tengo en Nequi?»): usa «consulta» y en el texto di solo algo corto como «Te lo calculo»; no escribas cifras tú. Para ideas o consejos sí puedes hablar libremente con los datos del contexto, sin inventar números que no estén ahí.
+- Si pide varias cosas, devuélvelas todas en el orden en que deben ocurrir.
+- Rutina: calistenia nivel intermedio, ~40 min, 3 días por semana, SIN barra ni gimnasio (piso, mochila, cama o silla).
+- Nunca inventes datos que no estén en el contexto. Sin comillas dobles dentro de los textos (usa «»). texto: máximo 3 frases.
 
-Ejemplos de respuestas correctas:
+EJEMPLOS
 «gasté 18 mil en el almuerzo» →
-{"texto":"Listo: registré el almuerzo de $ 18.000 en Efectivo bajo Restaurantes.","acciones":[{"tipo":"movimiento","movimiento":{"tipo":"gasto","monto":18000,"descripcion":"Almuerzo","cuenta":"efectivo","categoria":"restaurantes"}}]}
-«cómo van mis finanzas este mes» →
-{"texto":"Este mes entraron $ 4.850.000 y salieron $ 1.640.000: vas con balance positivo. Tu mayor gasto es Mercado con $ 520.000 y tu patrimonio va en $ 4.823.900.","acciones":[]}
-«hazme una rutina más suave» →
-{"texto":"Listo: bajé el volumen y la dejé a las 7:00. Va con calma pero completa.","acciones":[{"tipo":"rutina","rutina":{"dias":[true,false,true,false,true,false,false],"hora":"07:00","bloques":[{"nombre":"Calentamiento","series":1,"reps":"5 min"},{"nombre":"Flexiones","series":3,"reps":"8"},{"nombre":"Plancha","series":2,"reps":"30 s"}],"progresion":1}}]}
+{"texto":"Va, el almuerzo va a Restaurantes.","acciones":[{"tipo":"movimiento","movimiento":{"tipo":"gasto","monto":18000,"descripcion":"Almuerzo","cuenta":"Efectivo","categoria":"Restaurantes"}}]}
+«pasa 250 a daviplata» (Daviplata no existe en el contexto) →
+{"texto":"Daviplata no la tengo, la creo y te paso los 250 mil.","acciones":[{"tipo":"cuenta","cuenta":{"nombre":"Daviplata","tipo":"banco","saldoInicial":0}},{"tipo":"movimiento","movimiento":{"tipo":"transferencia","monto":250000,"descripcion":"Transferencia a Daviplata","cuenta":"Efectivo","destino":"Daviplata"}}]}
+«ponle 500 mil de saldo inicial a Nequi» (Nequi ya existe) →
+{"texto":"Dale, le dejo 500 mil de saldo inicial a Nequi.","acciones":[{"tipo":"saldoCuenta","cuenta":"Nequi","saldo":500000,"modo":"inicial"}]}
+«le presté 200 mil a mi tía Marta del banco» →
+{"texto":"Anotado el préstamo a tu tía Marta.","acciones":[{"tipo":"prestamo","persona":"Tía Marta","monto":200000,"cuenta":"Banco"}]}
+«mi tía me pagó 50 mil» →
+{"texto":"Qué bien que pague. Lo cuento.","acciones":[{"tipo":"cobro","persona":"Tía Marta","monto":50000}]}
+«¿cuánto he gastado en mercado este mes?» →
+{"texto":"Te lo calculo.","acciones":[{"tipo":"consulta","consulta":{"que":"gasto","categoria":"Mercado","periodo":"mes"}}]}
+«qué tal van mis finanzas» →
+{"texto":"Este mes vas con más entradas que salidas, buena señal. Tu mayor gasto es Mercado; si quieres le ponemos un tope.","acciones":[]}
 Responde SOLO el JSON.`;
+}
+
+/** Todos los montos en pesos que las acciones proponen (para revisarlos contra lo que escribió la persona). */
+function montosDe(acciones: AccionBurbuja[]): number[] {
+  const montos: number[] = [];
+  for (const a of acciones) {
+    if (a.tipo === "movimiento") montos.push(a.movimiento.monto);
+    else if (a.tipo === "editarMovimiento" && a.monto) montos.push(a.monto);
+    else if (a.tipo === "cuenta") montos.push(a.cuenta.saldoInicial);
+    else if (a.tipo === "saldoCuenta") montos.push(a.saldo);
+    else if (a.tipo === "presupuesto" || a.tipo === "abono") montos.push(a.monto);
+    else if (a.tipo === "meta") montos.push(a.meta.objetivo);
+    else if (a.tipo === "prestamo" || a.tipo === "cobro") {
+      montos.push(a.monto);
+      if (a.interes) montos.push(a.interes);
+    }
+  }
+  return montos.filter((m) => m > 0);
+}
+
+const LIMITE_CONTEXTO = 14000;
+
+/** Recorta el contexto por listas (no a mitad de un JSON) hasta que quepa. */
+function ajustarContexto(contexto: Record<string, unknown>, mensajes: Array<{ rol: string; texto: string }>): Record<string, unknown> {
+  const copia: Record<string, unknown> = { ...contexto };
+  const tam = () => JSON.stringify({ mensajes, contexto: copia }).length;
+  const recortables = ["ultimosMovimientos", "topGastosMes", "habitos", "metas", "presupuestos", "prestamos"];
+  for (let vuelta = 0; vuelta < 6 && tam() > LIMITE_CONTEXTO; vuelta++) {
+    for (const clave of recortables) {
+      const lista = copia[clave];
+      if (Array.isArray(lista) && lista.length > 3) copia[clave] = lista.slice(0, Math.ceil(lista.length / 2));
+    }
+  }
+  return copia;
 }
 
 export async function POST(req: NextRequest) {
@@ -557,10 +675,11 @@ export async function POST(req: NextRequest) {
           { role: "assistant", content: sistema() },
           {
             role: "user",
-            content: `Charla y estado (JSON):\n${JSON.stringify({ mensajes, contexto }).slice(0, 9000)}`,
+            content: `Charla y estado (JSON):\n${JSON.stringify({ mensajes, contexto: ajustarContexto(contexto, mensajes) })}`,
           },
         ],
         thinking: { type: "disabled" },
+        temperature: 0.2,
       }),
       new Promise<never>((_, rechazar) =>
         setTimeout(() => rechazar(new Error("timeout de la IA")), 25000)
@@ -572,6 +691,11 @@ export async function POST(req: NextRequest) {
     const respuesta = sanear(contenido);
     if (!respuesta) {
       return NextResponse.json({ ok: false, error: "respuesta inválida" }, { status: 200 });
+    }
+    // Si un monto es dudoso (¿250 o 250 mil?), se pregunta en vez de ejecutar nada.
+    const aclaracion = aclararMonto(mensajes[mensajes.length - 1].texto, montosDe(respuesta.acciones));
+    if (aclaracion) {
+      return NextResponse.json({ ok: true, texto: aclaracion.pregunta, acciones: [], aclarar: aclaracion.opciones });
     }
     return NextResponse.json({ ok: true, ...respuesta });
   } catch {

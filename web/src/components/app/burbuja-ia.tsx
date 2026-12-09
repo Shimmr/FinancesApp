@@ -2,15 +2,16 @@
 // las pestañas. La IA tiene control total sobre TODO: finanzas (registrar,
 // editar y borrar movimientos, cuentas, categorías, presupuestos, metas de
 // ahorro y abonos) y hábitos (crear/marcar hábitos, rutina completa con
-// progresión de flexiones). Sus acciones se aplican de inmediato con toast
-// y quedan como chips «hecho» bajo el mensaje. Si la IA no responde, un
-// modo básico local atiende los pedidos más comunes.
+// progresión de flexiones), préstamos y consultas. La IA PROPONE y la app
+// ejecuta y COMPRUEBA: bajo cada mensaje se muestra lo que de verdad pasó
+// (hecho, fallo o dato consultado), nunca lo que la IA afirma. Si la IA no
+// responde, un modo básico local atiende los pedidos más comunes.
 
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { eachDayOfInterval, startOfMonth, subDays } from "date-fns";
-import { Check, Loader2, RotateCcw, Send, Sparkles, X } from "lucide-react";
+import { Check, Info, Loader2, RotateCcw, Send, Sparkles, TriangleAlert, X } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useApp } from "@/store/app";
 import { useUI } from "@/store/ui";
@@ -27,7 +28,8 @@ import { detectarCategoria } from "@/lib/categorias";
 import { fmtCOP, isoHoy } from "@/lib/formato";
 import { cn } from "@/lib/utils";
 import type { BloqueRutina, Categoria, Cuenta, Habito, Meta, Movimiento, TabApp } from "@/lib/tipos";
-import { cuentasElegibles } from "@/lib/prestamos";
+import { agruparPorPersona, cuentasElegibles } from "@/lib/prestamos";
+import { afirmaHaberHecho, asegurarCuenta, ejecutarNueva, type ApiIA, type Resultado } from "@/lib/ia-ejecutar";
 
 type NivelProgresion = 0 | 1 | 2;
 type TipoMovimiento = "ingreso" | "gasto" | "transferencia";
@@ -37,6 +39,10 @@ interface MensajeChat {
   texto: string;
   /** Etiquetas de acciones que la app ejecutó tras este mensaje. */
   aplicadas?: string[];
+  /** Lo que de verdad pasó con cada acción que propuso la IA (la app lo comprueba, la IA no). */
+  resultados?: Resultado[];
+  /** Si un monto era dudoso: opciones para responder con un toque. */
+  aclarar?: Array<{ etiqueta: string; mensaje: string }>;
   /** Datos tal como estaban antes de aplicar las acciones, para poder deshacerlas. */
   foto?: Record<string, unknown>;
 }
@@ -58,6 +64,13 @@ const CAMPOS_FOTO = [
 function tomarFoto(): Record<string, unknown> {
   const estado = useApp.getState() as unknown as Record<string, unknown>;
   return Object.fromEntries(CAMPOS_FOTO.map((c) => [c, estado[c]]));
+}
+
+/** Motivo del último fallo de una acción (aplicarAccion devuelve null y deja aquí el porqué). */
+let ultimoFallo = "";
+function fallar(motivo: string): null {
+  ultimoFallo = motivo;
+  return null;
 }
 
 const NIVELES = ["Rodillas", "Inclinadas", "Completas"] as const;
@@ -121,6 +134,8 @@ export function BurbujaIA() {
   const movimientos = useApp((s) => s.movimientos);
   const presupuestos = useApp((s) => s.presupuestos);
   const metas = useApp((s) => s.metas);
+  const prestamos = useApp((s) => s.prestamos);
+  const abonosPrestamo = useApp((s) => s.abonosPrestamo);
   const memoriaCategorias = useApp((s) => s.memoriaCategorias);
   const rutina = useApp((s) => s.rutina);
   const rutinaHecha = useApp((s) => s.rutinaHecha);
@@ -274,6 +289,10 @@ export function BurbujaIA() {
       },
       cuentas: cuentasElegibles(cuentas)
         .map((c) => ({ id: c.id, nombre: c.nombre, tipo: c.tipo, saldo: saldoCuenta(c, movimientos) })),
+      // Lo que te deben (por persona): para «¿cuánto me debe mi tía?» y para reconocer nombres en los cobros.
+      prestamos: agruparPorPersona(prestamos, abonosPrestamo, hoy)
+        .filter((p) => p.totalPendiente > 0.005)
+        .map((p) => ({ persona: p.nombre, pendiente: p.totalPendiente, vencidos: p.vencidos })),
       categorias: categorias.map((c) => ({ id: c.id, nombre: c.nombre, tipo: c.tipo })),
       presupuestos: presupuestos
         .map((p) => {
@@ -326,11 +345,39 @@ export function BurbujaIA() {
       },
       completitudRutina30: programados > 0 ? Math.round((hechos / programados) * 100) : null,
     };
-  }, [cuentas, categorias, movimientos, presupuestos, metas, habitos, habitosLogs, rutina, rutinaHecha]);
+  }, [cuentas, categorias, movimientos, presupuestos, metas, prestamos, abonosPrestamo, habitos, habitosLogs, rutina, rutinaHecha]);
 
   // ── Aplicación de acciones ────────────────────────────────────────
 
   /** Aplica una acción de la IA y devuelve su etiqueta (o null si no aplica). */
+  /** Lo que el ejecutor necesita de la app (siempre lee el estado más reciente). */
+  const apiIA = (): ApiIA => {
+    const e = () => useApp.getState();
+    return {
+      estado: () => {
+        const st = e();
+        return { cuentas: st.cuentas, categorias: st.categorias, movimientos: st.movimientos, prestamos: st.prestamos, abonosPrestamo: st.abonosPrestamo };
+      },
+      hoy: () => isoHoy(),
+      saldoCuenta: (c) => saldoCuenta(c, e().movimientos),
+      agregarCuenta: (c) => e().agregarCuenta(c),
+      actualizarCuenta: (id, cambios) => e().actualizarCuenta(id, cambios),
+      archivarCuenta: (id, archivar) => e().archivarCuenta(id, archivar),
+      crearPrestamo: (d) => e().crearPrestamo(d),
+      registrarAbonoPrestamo: (id, d) => e().registrarAbonoPrestamo(id, d),
+    };
+  };
+
+  /** Ejecuta una acción y devuelve lo que realmente pasó (nunca falla en silencio). */
+  function ejecutar(acc: Record<string, unknown>): Resultado {
+    const nueva = ejecutarNueva(acc, apiIA());
+    if (nueva) return nueva;
+    ultimoFallo = "";
+    const etiqueta = aplicarAccion(acc);
+    if (etiqueta) return { ok: true, texto: etiqueta, cambio: true };
+    return { ok: false, texto: ultimoFallo || `No pude hacer eso (${String(acc.tipo)}).`, cambio: false };
+  }
+
   function aplicarAccion(acc: Record<string, unknown>): string | null {
     const hoy = isoHoy(new Date());
 
@@ -346,13 +393,15 @@ export function BurbujaIA() {
         destino?: unknown;
       };
       const tipo = m.tipo as TipoMovimiento;
-      if (tipo !== "gasto" && tipo !== "ingreso" && tipo !== "transferencia") return null;
+      if (tipo !== "gasto" && tipo !== "ingreso" && tipo !== "transferencia") return fallar("No pude registrar el movimiento: faltaba algún dato o no encontré lo que mencionas.");
       const monto = Math.round(Number(m.monto));
-      if (!Number.isFinite(monto) || monto < 100 || monto > 1_000_000_000) return null;
+      if (!Number.isFinite(monto) || monto < 1 || monto > 1_000_000_000) return fallar(`No pude registrar el movimiento: el monto (${String(m.monto)}) no es válido.`);
       const descripcion = String(m.descripcion ?? "").trim().slice(0, 60);
-      if (!descripcion) return null;
-      const cuenta = buscarCuenta(String(m.cuenta ?? ""));
-      if (!cuenta) return null;
+      if (!descripcion) return fallar("No pude registrar el movimiento: faltaba algún dato o no encontré lo que mencionas.");
+      const resuelta = asegurarCuenta(String(m.cuenta ?? "") || (cuentasElegibles(useApp.getState().cuentas)[0]?.nombre ?? ""), apiIA());
+      if (!resuelta.cuenta) return fallar(`No pude registrar el movimiento: ${resuelta.error ?? "no encontré la cuenta"}.`);
+      const cuenta = resuelta.cuenta;
+      const avisoCuenta = resuelta.creada ? `Creé la cuenta «${cuenta.nombre}» (no existía). ` : "";
 
       // Categoría: la que diga la IA (id o nombre) o detección automática.
       const estado = useApp.getState();
@@ -374,11 +423,15 @@ export function BurbujaIA() {
       }
 
       let destinoId: string | undefined;
+      let avisoDestino = "";
       if (tipo === "transferencia") {
-        destinoId =
-          (typeof m.destino === "string" ? buscarCuenta(m.destino)?.id : undefined) ??
-          cuentasElegibles(useApp.getState().cuentas).find((c) => c.id !== cuenta.id)?.id;
-        if (!destinoId) return null;
+        const nombreDestino = typeof m.destino === "string" ? m.destino.trim() : "";
+        if (!nombreDestino) return fallar("No pude registrar la transferencia: no me dijiste a qué cuenta va.");
+        const destino = asegurarCuenta(nombreDestino, apiIA());
+        if (!destino.cuenta) return fallar(`No pude registrar la transferencia: ${destino.error ?? "no encontré la cuenta destino"}.`);
+        if (destino.cuenta.id === cuenta.id) return fallar("No pude registrar la transferencia: la cuenta de origen y la de destino son la misma.");
+        destinoId = destino.cuenta.id;
+        if (destino.creada) avisoDestino = `Creé la cuenta «${destino.cuenta.nombre}» (no existía). `;
       }
 
       agregarMovimiento({
@@ -396,12 +449,13 @@ export function BurbujaIA() {
         title: `${etiqueta} registrado`,
         description: `${descripcion} · ${fmtCOP(monto)} · ${cuenta.nombre}`,
       });
-      return `${etiqueta} de ${fmtCOP(monto)} registrado`;
+      const destinoNombre = destinoId ? useApp.getState().cuentas.find((c) => c.id === destinoId)?.nombre : undefined;
+      return `${avisoCuenta}${avisoDestino}${etiqueta} de ${fmtCOP(monto)} registrado${destinoNombre ? `: ${cuenta.nombre} → ${destinoNombre}` : ` en ${cuenta.nombre}`}`;
     }
 
     if (acc.tipo === "editarMovimiento") {
       const mov = buscarMovimiento(String(acc.ref ?? ""));
-      if (!mov) return null;
+      if (!mov) return fallar("No pude editar el movimiento: faltaba algún dato o no encontré lo que mencionas.");
       const cambios: { monto?: number; descripcion?: string; categoriaId?: string } = {};
       const monto = Math.round(Number(acc.monto));
       if (Number.isFinite(monto) && monto >= 100) cambios.monto = monto;
@@ -410,7 +464,7 @@ export function BurbujaIA() {
         const cat = buscarCategoria(acc.categoria, mov.tipo);
         if (cat) cambios.categoriaId = cat.id;
       }
-      if (Object.keys(cambios).length === 0) return null;
+      if (Object.keys(cambios).length === 0) return fallar("No pude editar el movimiento: faltaba algún dato o no encontré lo que mencionas.");
       actualizarMovimiento(mov.id, cambios);
       toast({ title: "Movimiento actualizado", description: mov.descripcion });
       return "Movimiento actualizado";
@@ -418,7 +472,7 @@ export function BurbujaIA() {
 
     if (acc.tipo === "borrarMovimiento") {
       const mov = buscarMovimiento(String(acc.ref ?? ""));
-      if (!mov) return null;
+      if (!mov) return fallar("No pude borrar el movimiento: faltaba algún dato o no encontré lo que mencionas.");
       borrarMovimientoStore(mov.id);
       toast({ title: "Movimiento borrado", description: `${mov.descripcion} · ${fmtCOP(mov.monto)}` });
       return "Movimiento borrado";
@@ -428,7 +482,7 @@ export function BurbujaIA() {
     if (acc.tipo === "cuenta" && acc.cuenta && typeof acc.cuenta === "object") {
       const c = acc.cuenta as { nombre?: unknown; tipo?: unknown; saldoInicial?: unknown };
       const nombre = String(c.nombre ?? "").trim().slice(0, 30);
-      if (!nombre || useApp.getState().cuentas.some((x) => norm(x.nombre) === norm(nombre))) return null;
+      if (!nombre || useApp.getState().cuentas.some((x) => norm(x.nombre) === norm(nombre))) return fallar("No pude hacer eso: faltaba algún dato o no encontré lo que mencionas.");
       const tipo = c.tipo === "efectivo" || c.tipo === "tarjeta" ? c.tipo : "banco";
       const saldo = Math.max(0, Math.round(Number(c.saldoInicial)) || 0);
       agregarCuenta({ nombre, tipo, saldoInicial: saldo });
@@ -439,7 +493,7 @@ export function BurbujaIA() {
     if (acc.tipo === "categoria" && acc.categoria && typeof acc.categoria === "object") {
       const c = acc.categoria as { nombre?: unknown; tipo?: unknown };
       const nombre = String(c.nombre ?? "").trim().slice(0, 30);
-      if (!nombre) return null;
+      if (!nombre) return fallar("No pude crear la categoría: faltaba algún dato o no encontré lo que mencionas.");
       const tipo = c.tipo === "ingreso" || c.tipo === "transferencia" ? c.tipo : "gasto";
       const color = PALETA[hashCorto(nombre) % PALETA.length];
       agregarCategoria({ nombre, tipo, color });
@@ -450,9 +504,9 @@ export function BurbujaIA() {
     // ── Finanzas: presupuestos ──
     if (acc.tipo === "presupuesto") {
       const cat = buscarCategoria(String(acc.categoria ?? ""), "gasto") ?? buscarCategoria(String(acc.categoria ?? ""));
-      if (!cat || cat.tipo === "ingreso") return null;
+      if (!cat || cat.tipo === "ingreso") return fallar("No pude poner el presupuesto: faltaba algún dato o no encontré lo que mencionas.");
       const monto = Math.round(Number(acc.monto));
-      if (!Number.isFinite(monto) || monto < 0) return null;
+      if (!Number.isFinite(monto) || monto < 0) return fallar("No pude poner el presupuesto: faltaba algún dato o no encontré lo que mencionas.");
       if (monto === 0) {
         quitarPresupuesto(cat.id);
         toast({ title: "Presupuesto quitado", description: cat.nombre });
@@ -468,7 +522,7 @@ export function BurbujaIA() {
       const mm = acc.meta as { nombre?: unknown; objetivo?: unknown; fechaLimite?: unknown };
       const nombre = String(mm.nombre ?? "").trim().slice(0, 40);
       const objetivo = Math.round(Number(mm.objetivo));
-      if (!nombre || !Number.isFinite(objetivo) || objetivo < 1000) return null;
+      if (!nombre || !Number.isFinite(objetivo) || objetivo < 1000) return fallar("No pude crear la meta: faltaba algún dato o no encontré lo que mencionas.");
       const fechaLimite =
         typeof mm.fechaLimite === "string" && /^\d{4}-\d{2}-\d{2}$/.test(mm.fechaLimite) ? mm.fechaLimite : undefined;
       crearMeta({ nombre, objetivo, fechaLimite, anim: 1 });
@@ -478,9 +532,9 @@ export function BurbujaIA() {
 
     if (acc.tipo === "abono") {
       const meta = buscarMeta(String(acc.meta ?? ""));
-      if (!meta) return null;
+      if (!meta) return fallar("No pude abonar a la meta: faltaba algún dato o no encontré lo que mencionas.");
       const monto = Math.round(Number(acc.monto));
-      if (!Number.isFinite(monto) || monto <= 0) return null;
+      if (!Number.isFinite(monto) || monto <= 0) return fallar("No pude abonar a la meta: faltaba algún dato o no encontré lo que mencionas.");
       agregarAbono(meta.id, monto);
       const e = estadoMeta(meta);
       toast({
@@ -492,7 +546,7 @@ export function BurbujaIA() {
 
     if (acc.tipo === "borrarMeta") {
       const meta = buscarMeta(String(acc.meta ?? ""));
-      if (!meta) return null;
+      if (!meta) return fallar("No pude borrar la meta: faltaba algún dato o no encontré lo que mencionas.");
       borrarMetaStore(meta.id);
       toast({ title: "Meta borrada", description: meta.nombre });
       return `Meta «${meta.nombre}» borrada`;
@@ -509,10 +563,10 @@ export function BurbujaIA() {
         hora?: unknown;
       };
       const nombre = String(h.nombre ?? "").trim().slice(0, 40);
-      if (!nombre) return null;
+      if (!nombre) return fallar("No pude crear el hábito: faltaba algún dato o no encontré lo que mencionas.");
       const tipo = h.tipo === "cantidad" || h.tipo === "veces" ? h.tipo : "siono";
       const dias = Array.isArray(h.dias) && h.dias.length === 7 ? h.dias.map(Boolean) : [true, true, true, true, true, true, true];
-      if (!dias.some(Boolean)) return null;
+      if (!dias.some(Boolean)) return fallar("No pude crear el hábito: faltaba algún dato o no encontré lo que mencionas.");
       const objetivo = Math.round(Number(h.objetivo));
       agregarHabito({
         nombre,
@@ -532,7 +586,7 @@ export function BurbujaIA() {
 
     if (acc.tipo === "marcarHabito") {
       const habito = buscarHabito(String(acc.habito ?? ""));
-      if (!habito) return null;
+      if (!habito) return fallar("No pude marcar el hábito: faltaba algún dato o no encontré lo que mencionas.");
       const deseado = typeof acc.hecho === "boolean" ? acc.hecho : true;
       const tieneLog = useApp.getState().habitosLogs.some((l) => l.habitoId === habito.id && l.fecha === hoy);
       if (deseado === tieneLog) {
@@ -565,7 +619,7 @@ export function BurbujaIA() {
           reps: String(b.reps ?? "").slice(0, 16),
         }));
         const dias = r.dias.map(Boolean);
-        if (!dias.some(Boolean)) return null;
+        if (!dias.some(Boolean)) return fallar("No pude cambiar la rutina: faltaba algún dato o no encontré lo que mencionas.");
         const hora = typeof r.hora === "string" && /^\d{2}:\d{2}$/.test(r.hora) ? r.hora : useApp.getState().rutina.hora;
         actualizarRutina({
           dias,
@@ -582,7 +636,7 @@ export function BurbujaIA() {
         });
         return `Rutina actualizada (${bloques.length} bloques)`;
       }
-      return null;
+      return fallar("No pude cambiar la rutina: faltaba algún dato o no encontré lo que mencionas.");
     }
     if (acc.tipo === "progresion" && (acc.nivel === 0 || acc.nivel === 1 || acc.nivel === 2)) {
       actualizarRutina({ progresionFlexiones: acc.nivel });
@@ -591,7 +645,7 @@ export function BurbujaIA() {
     }
     if (acc.tipo === "marcarHoy") {
       const { rutina, rutinaHecha } = useApp.getState();
-      if (rutina.bloques.length === 0) return null;
+      if (rutina.bloques.length === 0) return fallar("No pude marcar la rutina de hoy: faltaba algún dato o no encontré lo que mencionas.");
       const pendientes = rutina.bloques.filter((b) => !(rutinaHecha[hoy] ?? []).includes(b.id));
       pendientes.forEach((b) => alternarBloque(hoy, b.id));
       toast({ title: "Rutina de hoy marcada", description: `${rutina.bloques.length} bloques` });
@@ -600,7 +654,7 @@ export function BurbujaIA() {
     if (acc.tipo === "borrarHoy") {
       const { rutina, rutinaHecha } = useApp.getState();
       const hechos = rutina.bloques.filter((b) => (rutinaHecha[hoy] ?? []).includes(b.id));
-      if (hechos.length === 0) return null;
+      if (hechos.length === 0) return fallar("No pude desmarcar la rutina de hoy: faltaba algún dato o no encontré lo que mencionas.");
       hechos.forEach((b) => alternarBloque(hoy, b.id));
       toast({ title: "Rutina de hoy desmarcada" });
       return "Rutina de hoy desmarcada";
@@ -611,7 +665,7 @@ export function BurbujaIA() {
       setTab(acc.tab as TabApp);
       return "Te llevé a la sección";
     }
-    return null;
+    return fallar("No pude cambiar de pestaña: faltaba algún dato o no encontré lo que mencionas.");
   }
 
   /** Modo básico local: atiende pedidos comunes sin IA. */
@@ -619,13 +673,17 @@ export function BurbujaIA() {
     const t = norm(texto);
     const hoy = isoHoy(new Date());
     const { rutina, rutinaHecha } = useApp.getState();
-    const nivel: NivelProgresion | null = /completa/.test(t)
-      ? 2
-      : /inclinada/.test(t)
-        ? 1
-        : /rodilla/.test(t)
-          ? 0
-          : null;
+    // Solo si habla de flexiones (si no, «completa el pago» cambiaría la progresión).
+    const hablaDeFlexiones = /flexion|push.?up/.test(t);
+    const nivel: NivelProgresion | null = !hablaDeFlexiones
+      ? null
+      : /completa/.test(t)
+        ? 2
+        : /inclinada/.test(t)
+          ? 1
+          : /rodilla/.test(t)
+            ? 0
+            : null;
     if (nivel != null) {
       actualizarRutina({ progresionFlexiones: nivel });
       toast({ title: "Progresión de flexiones", description: `Ahora: ${NIVELES[nivel]}` });
@@ -635,7 +693,11 @@ export function BurbujaIA() {
         aplicadas: [`Progresión: ${NIVELES[nivel]}`],
       };
     }
-    if (/marc|entren|hecho|hice/.test(t) && rutina.bloques.length > 0) {
+    // Solo si lo pide de forma explícita («marca mi rutina», «terminé el entreno»): antes bastaba con decir «hice».
+    const pideMarcarRutina =
+      /\b(marca\w*|termin\w*|complet\w*|hice)\b.{0,25}\b(rutina|entreno|entrenamiento)\b/.test(t) ||
+      /\b(rutina|entreno|entrenamiento)\b.{0,25}\b(hecha|hecho|lista|terminada|completada)\b/.test(t);
+    if (pideMarcarRutina && rutina.bloques.length > 0) {
       rutina.bloques
         .filter((b) => !(rutinaHecha[hoy] ?? []).includes(b.id))
         .forEach((b) => alternarBloque(hoy, b.id));
@@ -673,16 +735,25 @@ export function BurbujaIA() {
         ok?: boolean;
         texto?: string;
         acciones?: Array<Record<string, unknown>>;
+        aclarar?: Array<{ etiqueta: string; mensaje: string }>;
       };
       if (json.ok && typeof json.texto === "string" && json.texto.trim()) {
         registrarEjecucionIA();
+        const acciones = json.acciones ?? [];
         const foto = tomarFoto();
-        const aplicadas = (json.acciones ?? [])
-          .map((a) => (a && typeof a === "object" ? aplicarAccion(a) : null))
-          .filter((e): e is string => e != null);
+        const resultados = acciones.map((a) => (a && typeof a === "object" ? ejecutar(a) : ({ ok: false, texto: "Una de las acciones venía mal formada.", cambio: false } as Resultado)));
+        const fallidas = resultados.filter((r) => !r.ok).length;
+        const huboCambio = resultados.some((r) => r.cambio);
+        let texto = json.texto.trim();
+        // La IA no puede dar por hecho lo que la app no hizo: si hubo fallos o no hubo acciones, el texto se corrige.
+        if (acciones.length > 0 && fallidas === acciones.length) texto = "No pude hacerlo.";
+        else if (fallidas > 0) texto = "Una parte salió y otra no:";
+        else if (acciones.length === 0 && !json.aclarar && afirmaHaberHecho(texto)) {
+          resultados.push({ ok: false, texto: "No cambié nada en tus datos: esta respuesta no trajo ninguna acción. Pídemelo de nuevo con un poco más de detalle.", cambio: false });
+        }
         setMensajes((m) => [
           ...m,
-          { rol: "ia", texto: json.texto as string, aplicadas, foto: aplicadas.length > 0 ? foto : undefined },
+          { rol: "ia", texto, resultados, aclarar: json.aclarar, foto: huboCambio ? foto : undefined },
         ]);
       } else {
         throw new Error("sin IA");
@@ -692,6 +763,11 @@ export function BurbujaIA() {
     } finally {
       setPensando(false);
     }
+  }
+
+  function responderAclaracion(indice: number, mensaje: string) {
+    setMensajes((ms) => ms.map((x, i) => (i === indice ? { ...x, aclarar: undefined } : x)));
+    void enviar(mensaje);
   }
 
   function deshacer(indice: number) {
@@ -820,6 +896,27 @@ export function BurbujaIA() {
                   >
                     {m.texto}
                   </div>
+                  {m.resultados && m.resultados.length > 0 && (
+                    <ul className="flex max-w-[88%] flex-col gap-1" aria-label="Lo que pasó">
+                      {m.resultados.map((r, k) => (
+                        <li
+                          key={k}
+                          className="flex items-start gap-1.5 rounded-xl px-2.5 py-1.5 text-[12px] leading-snug"
+                          style={{
+                            background: "var(--f-fondo-embed)",
+                            color: r.ok ? (r.cambio ? "var(--f-ingreso)" : "var(--f-tinta)") : "var(--f-gasto)",
+                          }}
+                        >
+                          {r.ok ? (
+                            r.cambio ? <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={3} aria-hidden /> : <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                          ) : (
+                            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                          )}
+                          <span>{r.texto}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {m.aplicadas && m.aplicadas.length > 0 && (
                     <div className="flex max-w-[85%] flex-wrap gap-1">
                       {m.aplicadas.map((e) => (
@@ -832,16 +929,31 @@ export function BurbujaIA() {
                           {e}
                         </span>
                       ))}
-                      {m.foto && i === mensajes.length - 1 && (
-                        <button
-                          type="button"
-                          onClick={() => deshacer(i)}
-                          className="inline-flex min-h-8 items-center rounded-full border border-[color:var(--f-borde)] px-2.5 text-[11px] font-bold text-[var(--f-tinta2)] hover:text-[var(--f-tinta)]"
-                        >
-                          Deshacer
-                        </button>
-                      )}
                     </div>
+                  )}
+                  {m.aclarar && m.aclarar.length > 0 && i === mensajes.length - 1 && (
+                    <div className="flex max-w-[88%] flex-wrap gap-1.5">
+                      {m.aclarar.map((o) => (
+                        <button
+                          key={o.etiqueta}
+                          type="button"
+                          onClick={() => responderAclaracion(i, o.mensaje)}
+                          className="min-h-9 rounded-full px-3 text-xs font-bold text-[#06131a]"
+                          style={{ background: "var(--f-acento)" }}
+                        >
+                          {o.etiqueta}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {m.foto && i === mensajes.length - 1 && (
+                    <button
+                      type="button"
+                      onClick={() => deshacer(i)}
+                      className="inline-flex min-h-8 items-center rounded-full border border-[color:var(--f-borde)] px-2.5 text-[11px] font-bold text-[var(--f-tinta2)] hover:text-[var(--f-tinta)]"
+                    >
+                      Deshacer
+                    </button>
                   )}
                 </div>
               ))}

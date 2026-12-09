@@ -2,15 +2,17 @@
 // «domicilio 23» → $23.000 · «café 3,5k» → $3.500 · «salario 2,5m» → $2.500.000
 // «gaseosa 500» → $500 · «1.234.567» → tal cual.
 // Todo en COP: la gente escribe «23» por 23 mil y «1,5m» por 1,5 millones.
+// Para pesos exactos: «$50», «50 pesos» o «50 cop» (nunca se toman por miles).
+// Jerga: «3 lucas» = 3.000 · «2 palos» = 2.000.000.
 
-/** Sufijos admitidos tras el número: k/m/mil/millón/millones. */
-const RE_SUFIJO = "(?:k|K|m|M|mil|mill(?:[óo]n(?:es)?)?)";
+/** Sufijos admitidos tras el número: k/m/mil/millón/millones, jerga (lucas, palos) y pesos exactos. */
+export const RE_SUFIJO = "(?:k|m|mil|mill(?:[óo]n(?:es)?)?|lucas?|palos?|pesos?|cop)";
 
 /** Trozo final del texto que puede contener el monto. */
-const RE_FINAL = new RegExp(`(\\d[\\d.,]*)\\s*(${RE_SUFIJO})?\\s*$`);
+const RE_FINAL = new RegExp(`(\\d[\\d.,]*)\\s*(${RE_SUFIJO})?\\s*$`, "i");
 
 /** Igual que RE_FINAL pero incluye separadores previos (para limpiar la descripción). */
-const RE_FINAL_COMPLETO = new RegExp(`[\\s,;:¿¡(\\-]*\\$?\\s*(\\d[\\d.,]*)\\s*(${RE_SUFIJO})?\\s*$`);
+const RE_FINAL_COMPLETO = new RegExp(`[\\s,;:¿¡(\\-]*\\$?\\s*(\\d[\\d.,]*)\\s*(${RE_SUFIJO})?\\s*$`, "i");
 
 export interface MontoParseado {
   /** Interpretación principal. */
@@ -22,7 +24,7 @@ export interface MontoParseado {
 }
 
 /** Valor numérico de la parte de dígitos: puntos de miles o coma decimal. */
-function valorNumerico(num: string): number | null {
+export function valorNumerico(num: string): number | null {
   const limpio = num.replace(/\.$/, "");
   if (/^\d+$/.test(limpio)) return parseInt(limpio, 10);
   if (limpio.includes(",")) {
@@ -43,13 +45,12 @@ function valorNumerico(num: string): number | null {
 }
 
 /** Multiplicador del sufijo (k/m/mil/millones). */
-function valorSufijo(sfx?: string): number | null {
+export function valorSufijo(sfx?: string): number | null {
   if (!sfx) return 1;
   const s = sfx.trim().toLowerCase();
-  if (s === "k") return 1000;
-  if (s === "mil") return 1000;
-  if (s === "m") return 1_000_000;
-  if (s.startsWith("mill")) return 1_000_000;
+  if (s === "k" || s === "mil" || s.startsWith("luca")) return 1000;
+  if (s === "m" || s.startsWith("mill") || s.startsWith("palo")) return 1_000_000;
+  if (s.startsWith("peso") || s === "cop") return 1; // pesos exactos
   return null;
 }
 
@@ -60,7 +61,7 @@ function valorSufijo(sfx?: string): number | null {
  * - «120» → 120.000 (casi siempre es miles), alternativa 120.
  * - ≥ 1.000 → tal cual.
  */
-function interpretarSinSufijo(v: number): { monto: number; alternativo: number | null } {
+export function interpretarSinSufijo(v: number): { monto: number; alternativo: number | null } {
   const redondeado = Math.round(v);
   if (v >= 1000) return { monto: redondeado, alternativo: null };
   if (v < 100) return { monto: Math.round(v * 1000), alternativo: redondeado };
@@ -70,6 +71,7 @@ function interpretarSinSufijo(v: number): { monto: number; alternativo: number |
 
 /** Parseo completo del monto al final de un texto libre (o del campo de monto). */
 export function parsearMontoDetalle(texto: string): MontoParseado | null {
+  const terminaEnPeso = /\$\s*$/.test(texto.trim());
   const t = texto.trim().replace(/\$$/, "").trim();
   if (!t) return null;
   const m = t.match(RE_FINAL);
@@ -90,6 +92,10 @@ export function parsearMontoDetalle(texto: string): MontoParseado | null {
 
   if (sufijo) {
     return { monto: Math.round(base * mult), alternativo: null, crudo: crudo + sufijo };
+  }
+  // «$50» o «50$»: con el signo es el valor exacto, no «50 mil».
+  if (terminaEnPeso || t.slice(0, idx).trimEnd().endsWith("$")) {
+    return { monto: Math.round(base), alternativo: null, crudo };
   }
   const { monto, alternativo } = interpretarSinSufijo(base);
   return { monto, alternativo, crudo };

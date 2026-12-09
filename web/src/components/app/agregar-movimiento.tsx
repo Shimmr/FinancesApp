@@ -111,7 +111,8 @@ function ContenidoForma() {
     return usarAltMonto ? detalleDesc.alternativo ?? detalleDesc.monto : detalleDesc.monto;
   }, [montoManual, detalleDesc, usarAltMonto]);
   const montoManualNum = useMemo(
-    () => (montoManual != null && montoManual !== "" ? parsearMonto(montoManual) : null),
+    // El campo «Monto» es exacto: lo que escribes es lo que se guarda (sin la lectura «23 = 23 mil»).
+    () => (montoManual != null && montoManual !== "" ? Number(montoManual) || null : null),
     [montoManual]
   );
   const montoIA =
