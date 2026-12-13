@@ -113,6 +113,8 @@ interface Acciones {
   // Ajustes
   fijarTema(temaId: string): void;
   guardarConstructorTema(custom: ConstructorTema): void;
+  guardarTemaPropio(nombre: string, config: ConstructorTema): void;
+  borrarTemaPropio(id: string): void;
   descartarBienvenida(): void;
   fijarAnimaciones(cambios: Partial<AjustesAnimaciones>): void;
   fijarEstiloGrafica(clave: ClaveGrafica, estilo: EstiloGrafica): void;
@@ -437,6 +439,27 @@ export const useApp = create<EstadoApp & Acciones>()(
       guardarConstructorTema(custom) {
         set((s) => ({
           ajustes: { ...s.ajustes, temaId: "personalizado", constructorCustom: custom },
+        }));
+      },
+      guardarTemaPropio(nombre, config) {
+        set((s) => {
+          const previos = s.ajustes.temasPropios ?? [];
+          // Mismo nombre = se actualiza ese tema en vez de duplicarlo.
+          const igual = previos.find((t) => t.nombre.toLowerCase() === nombre.toLowerCase());
+          const tema = { id: igual?.id ?? `tema-${Date.now()}`, nombre, config };
+          return {
+            ajustes: {
+              ...s.ajustes,
+              temaId: "personalizado",
+              constructorCustom: config,
+              temasPropios: igual ? previos.map((t) => (t.id === igual.id ? tema : t)) : [...previos, tema],
+            },
+          };
+        });
+      },
+      borrarTemaPropio(id) {
+        set((s) => ({
+          ajustes: { ...s.ajustes, temasPropios: (s.ajustes.temasPropios ?? []).filter((t) => t.id !== id) },
         }));
       },
       descartarBienvenida() {

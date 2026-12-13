@@ -212,6 +212,12 @@ export interface ConstructorTema {
   tinte?: number;
 }
 
+export interface TemaPropio {
+  id: string;
+  nombre: string;
+  config: ConstructorTema;
+}
+
 export const ANIMACIONES_DEFECTO: AjustesAnimaciones = {
   nivel: "auto",
   transicionesTab: true,
@@ -238,6 +244,8 @@ export type VistaAhorro = "tarjetas" | "compacta" | "album";
 export interface Ajustes {
   temaId: string;
   constructorCustom?: ConstructorTema;
+  /** Temas que el usuario guardó con nombre. */
+  temasPropios?: TemaPropio[];
   bienvenidaDescartada?: boolean;
   animaciones?: AjustesAnimaciones;
   /** Estilo elegido para cada gráfica (persistido). */

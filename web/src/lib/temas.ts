@@ -628,6 +628,25 @@ export function tokensConstructor(c: ConstructorTema): TokensTema {
   });
 }
 
+/** Punto de partida del constructor: el tema que se está usando, no uno fijo. */
+export function constructorDesdeAjustes(temaId: string, custom?: ConstructorTema): ConstructorTema {
+  if (temaId === TEMA_PERSONALIZADO && custom) return custom;
+  const t = temaPorId(temaId)?.tokens ?? TEMAS[0].tokens;
+  return {
+    ...CONSTRUCTOR_INICIAL,
+    fondo: t.bg,
+    acento: t.acento,
+    ingreso: t.ingreso,
+    gasto: t.gasto,
+    alerta: t.alerta,
+    cristal: t.cristal,
+    radio: t.radio,
+    densidad: t.densidad,
+    fuente: t.fuente,
+    resplandor: t.resplandor ?? CONSTRUCTOR_INICIAL.resplandor,
+  };
+}
+
 /** Tokens efectivos según ajustes (tema elegido o constructor guardado). */
 export function tokensEfectivos(temaId: string, custom?: ConstructorTema): TokensTema {
   if (temaId === TEMA_PERSONALIZADO && custom) return tokensConstructor(custom);
