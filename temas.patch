@@ -1,0 +1,254 @@
+From d3c9ef4fb7fe28c9cdef79cf048473bc715d22f4 Mon Sep 17 00:00:00 2001
+From: Claude <claude@local>
+Date: Sun, 13 Dec 2026 02:47:58 +0000
+Subject: [PATCH] Temas: el constructor parte del tema en uso, la vista previa
+ se limpia al salir y se pueden guardar varios temas propios
+
+---
+ web/src/components/app/seccion-ajustes.tsx | 80 ++++++++++++++++++----
+ web/src/lib/temas.ts                       | 19 +++++
+ web/src/lib/tipos.ts                       |  8 +++
+ web/src/store/app.ts                       | 23 +++++++
+ 4 files changed, 116 insertions(+), 14 deletions(-)
+
+diff --git a/web/src/components/app/seccion-ajustes.tsx b/web/src/components/app/seccion-ajustes.tsx
+index 97783ea..5c04479 100755
+--- a/web/src/components/app/seccion-ajustes.tsx
++++ b/web/src/components/app/seccion-ajustes.tsx
+@@ -3,7 +3,7 @@
+ 
+ "use client";
+ 
+-import { useMemo, useState } from "react";
++import { useEffect, useMemo, useState } from "react";
+ import {
+   Banknote,
+   Check,
+@@ -23,7 +23,7 @@ import {
+ import { useApp } from "@/store/app";
+ import { useUI } from "@/store/ui";
+ import { useToast } from "@/hooks/use-toast";
+-import { CONSTRUCTOR_INICIAL, TEMAS, TEMA_POR_DEFECTO, esClaro } from "@/lib/temas";
++import { constructorDesdeAjustes, TEMAS, TEMA_POR_DEFECTO, esClaro } from "@/lib/temas";
+ import { entradaSemanal, saldoCuenta } from "@/lib/calculos";
+ import { resumenSemanal } from "@/lib/reglas";
+ import type { ConstructorTema, TipoCategoria, TipoCuenta } from "@/lib/tipos";
+@@ -79,15 +79,26 @@ function Apariencia() {
+   const setVista = useUI((s) => s.setVistaConstructor);
+   const { toast } = useToast();
+ 
+-  const [constructor, setConstructor] = useState<ConstructorTema>(
+-    ajustes.temaId === "personalizado" && ajustes.constructorCustom
+-      ? ajustes.constructorCustom
+-      : { ...CONSTRUCTOR_INICIAL }
+-  );
++  const guardarTemaPropio = useApp((s) => s.guardarTemaPropio);
++  const borrarTemaPropio = useApp((s) => s.borrarTemaPropio);
++  const propios = ajustes.temasPropios ?? [];
++
++  // Sin borrador, el constructor muestra el tema en uso.
++  const [borrador, setBorrador] = useState<ConstructorTema | null>(null);
++  const constructor = borrador ?? constructorDesdeAjustes(ajustes.temaId, ajustes.constructorCustom);
++  const [nombreTema, setNombreTema] = useState("");
++
++  // Al salir de Apariencia se quita la vista previa sin guardar.
++  useEffect(() => () => setVista(null), [setVista]);
++
++  function soltarBorrador() {
++    setBorrador(null);
++    setVista(null);
++  }
+ 
+   function cambiar(cambios: Partial<ConstructorTema>) {
+     const nuevo = { ...constructor, ...cambios };
+-    setConstructor(nuevo);
++    setBorrador(nuevo);
+     setVista(nuevo);
+   }
+ 
+@@ -170,23 +181,34 @@ function Apariencia() {
+           ))}
+         </div>
+ 
++        <input
++          value={nombreTema}
++          onChange={(e) => setNombreTema(e.target.value)}
++          placeholder="Nombre del tema (Mi tema)"
++          aria-label="Nombre del tema"
++          maxLength={30}
++          className="min-h-11 rounded-[calc(var(--f-radio)*0.75)] border border-[color:var(--f-borde)] bg-[color:var(--f-fondo-embed)] px-3.5 text-sm focus:border-[color:var(--f-acento)] focus:outline-none"
++        />
++
+         <div className="flex flex-wrap gap-2">
+           <button
+             type="button"
+             onClick={() => {
+-              guardarConstructorTema(constructor);
+-              setVista(null);
+-              toast({ title: "Tema guardado", description: "Tu tema queda como «Mi tema» y se aplica a toda la app." });
++              const nombre = nombreTema.trim() || "Mi tema";
++              guardarTemaPropio(nombre, constructor);
++              soltarBorrador();
++              setNombreTema("");
++              toast({ title: "Tema guardado", description: `«${nombre}» queda en tus temas y se aplica a toda la app.` });
+             }}
+             className="flex min-h-11 items-center gap-2 rounded-full px-5 text-sm font-bold text-[#05141c]"
+             style={{ background: "var(--f-acento)" }}
+           >
+-            <Check className="h-4 w-4" aria-hidden /> Guardar como mi tema
++            <Check className="h-4 w-4" aria-hidden /> Guardar tema
+           </button>
+           <button
+             type="button"
+             onClick={() => {
+-              setVista(null);
++              soltarBorrador();
+               toast({ title: "Cambios descartados", description: "Vuelve el tema guardado." });
+             }}
+             className="min-h-11 rounded-full border border-[color:var(--f-borde)] px-4 text-sm font-bold text-[var(--f-tinta2)]"
+@@ -199,6 +221,36 @@ function Apariencia() {
+         )}
+       </GlassCard>
+ 
++      {propios.length > 0 && (
++        <GlassCard className="flex flex-col gap-2">
++          <TituloSeccion className="mb-0">Mis temas</TituloSeccion>
++          <div className="flex flex-wrap gap-2">
++            {propios.map((t) => (
++              <span key={t.id} className="flex items-center gap-1">
++                <Chip
++                  activo={ajustes.temaId === "personalizado" && JSON.stringify(ajustes.constructorCustom) === JSON.stringify(t.config)}
++                  color={t.config.acento}
++                  onClick={() => {
++                    soltarBorrador();
++                    guardarConstructorTema(t.config);
++                  }}
++                >
++                  {t.nombre}
++                </Chip>
++                <button
++                  type="button"
++                  onClick={() => borrarTemaPropio(t.id)}
++                  aria-label={`Borrar el tema ${t.nombre}`}
++                  className="min-h-11 px-2 text-sm text-[var(--f-tinta2)]"
++                >
++                  ✕
++                </button>
++              </span>
++            ))}
++          </div>
++        </GlassCard>
++      )}
++
+       {/* Grid de 22 temas */}
+       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+         {TEMAS.map((t) => {
+@@ -208,7 +260,7 @@ function Apariencia() {
+               key={t.id}
+               type="button"
+               onClick={() => {
+-                setVista(null);
++                soltarBorrador();
+                 fijarTema(t.id);
+               }}
+               aria-pressed={activo}
+diff --git a/web/src/lib/temas.ts b/web/src/lib/temas.ts
+index 7851eb0..0dfa685 100755
+--- a/web/src/lib/temas.ts
++++ b/web/src/lib/temas.ts
+@@ -628,6 +628,25 @@ export function tokensConstructor(c: ConstructorTema): TokensTema {
+   });
+ }
+ 
++/** Punto de partida del constructor: el tema que se está usando, no uno fijo. */
++export function constructorDesdeAjustes(temaId: string, custom?: ConstructorTema): ConstructorTema {
++  if (temaId === TEMA_PERSONALIZADO && custom) return custom;
++  const t = temaPorId(temaId)?.tokens ?? TEMAS[0].tokens;
++  return {
++    ...CONSTRUCTOR_INICIAL,
++    fondo: t.bg,
++    acento: t.acento,
++    ingreso: t.ingreso,
++    gasto: t.gasto,
++    alerta: t.alerta,
++    cristal: t.cristal,
++    radio: t.radio,
++    densidad: t.densidad,
++    fuente: t.fuente,
++    resplandor: t.resplandor ?? CONSTRUCTOR_INICIAL.resplandor,
++  };
++}
++
+ /** Tokens efectivos según ajustes (tema elegido o constructor guardado). */
+ export function tokensEfectivos(temaId: string, custom?: ConstructorTema): TokensTema {
+   if (temaId === TEMA_PERSONALIZADO && custom) return tokensConstructor(custom);
+diff --git a/web/src/lib/tipos.ts b/web/src/lib/tipos.ts
+index 8b8f5ed..0af9ac4 100755
+--- a/web/src/lib/tipos.ts
++++ b/web/src/lib/tipos.ts
+@@ -212,6 +212,12 @@ export interface ConstructorTema {
+   tinte?: number;
+ }
+ 
++export interface TemaPropio {
++  id: string;
++  nombre: string;
++  config: ConstructorTema;
++}
++
+ export const ANIMACIONES_DEFECTO: AjustesAnimaciones = {
+   nivel: "auto",
+   transicionesTab: true,
+@@ -238,6 +244,8 @@ export type VistaAhorro = "tarjetas" | "compacta" | "album";
+ export interface Ajustes {
+   temaId: string;
+   constructorCustom?: ConstructorTema;
++  /** Temas que el usuario guardó con nombre. */
++  temasPropios?: TemaPropio[];
+   bienvenidaDescartada?: boolean;
+   animaciones?: AjustesAnimaciones;
+   /** Estilo elegido para cada gráfica (persistido). */
+diff --git a/web/src/store/app.ts b/web/src/store/app.ts
+index 64e9948..4e26ef8 100755
+--- a/web/src/store/app.ts
++++ b/web/src/store/app.ts
+@@ -113,6 +113,8 @@ interface Acciones {
+   // Ajustes
+   fijarTema(temaId: string): void;
+   guardarConstructorTema(custom: ConstructorTema): void;
++  guardarTemaPropio(nombre: string, config: ConstructorTema): void;
++  borrarTemaPropio(id: string): void;
+   descartarBienvenida(): void;
+   fijarAnimaciones(cambios: Partial<AjustesAnimaciones>): void;
+   fijarEstiloGrafica(clave: ClaveGrafica, estilo: EstiloGrafica): void;
+@@ -439,6 +441,27 @@ export const useApp = create<EstadoApp & Acciones>()(
+           ajustes: { ...s.ajustes, temaId: "personalizado", constructorCustom: custom },
+         }));
+       },
++      guardarTemaPropio(nombre, config) {
++        set((s) => {
++          const previos = s.ajustes.temasPropios ?? [];
++          // Mismo nombre = se actualiza ese tema en vez de duplicarlo.
++          const igual = previos.find((t) => t.nombre.toLowerCase() === nombre.toLowerCase());
++          const tema = { id: igual?.id ?? `tema-${Date.now()}`, nombre, config };
++          return {
++            ajustes: {
++              ...s.ajustes,
++              temaId: "personalizado",
++              constructorCustom: config,
++              temasPropios: igual ? previos.map((t) => (t.id === igual.id ? tema : t)) : [...previos, tema],
++            },
++          };
++        });
++      },
++      borrarTemaPropio(id) {
++        set((s) => ({
++          ajustes: { ...s.ajustes, temasPropios: (s.ajustes.temasPropios ?? []).filter((t) => t.id !== id) },
++        }));
++      },
+       descartarBienvenida() {
+         set((s) => ({ ajustes: { ...s.ajustes, bienvenidaDescartada: true } }));
+       },
+-- 
+2.43.0
+
